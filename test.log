@@ -1,0 +1,923 @@
+Command line invocation:
+    /Applications/Xcode_26.3.app/Contents/Developer/usr/bin/xcodebuild test-without-building -project Shelfbound.xcodeproj -scheme Shelfbound -destination id=7E7A621B-1D27-402C-8395-9E86FC5A14FA -derivedDataPath /Users/runner/work/_temp/dd -resultBundlePath /Users/runner/work/_temp/Walkthrough.xcresult
+
+Resolve Package Graph
+
+
+Resolved source packages:
+  swift-crypto: https://github.com/apple/swift-crypto.git @ 3.15.1
+  SwiftSoup: https://github.com/scinfu/SwiftSoup.git @ 2.9.6
+  ZIPFoundation: https://github.com/weichsel/ZIPFoundation @ 0.9.21
+  ShelfKit: /Users/runner/work/shelfbound/shelfbound
+  swift-asn1: https://github.com/apple/swift-asn1.git @ 1.4.0
+
+Writing result bundle at path:
+	/Users/runner/work/_temp/Walkthrough.xcresult
+
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:iOS Simulator, arch:arm64, id:7E7A621B-1D27-402C-8395-9E86FC5A14FA, OS:26.2, name:iPhone 16 Pro }
+{ platform:iOS Simulator, arch:x86_64, id:7E7A621B-1D27-402C-8395-9E86FC5A14FA, OS:26.2, name:iPhone 16 Pro }
+2026-11-29 20:27:03.982259+0000 ShelfboundUITests-Runner[25465:71506] [Default] Running tests...
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'All tests' started at 2026-11-29 20:27:20.504.
+Test Suite 'ShelfboundUITests.xctest' started at 2026-11-29 20:27:20.509.
+Test Suite 'WalkthroughUITests' started at 2026-11-29 20:27:20.509.
+Test Case '-[ShelfboundUITests.WalkthroughUITests testWalkthrough]' started.
+    t =     0.00s Start Test at 2026-11-29 20:27:20.511
+    t =     1.21s Set Up
+    t =     1.23s     Open app.shelfbound.Shelfbound
+    t =     1.23s         Launch app.shelfbound.Shelfbound
+    t =    24.19s             Setting up automation session
+    t =    41.97s             Wait for app.shelfbound.Shelfbound to idle
+    t =    46.47s Library on first launch
+    t =    46.49s     Waiting 3.0s for Alert (First Match) to exist
+    t =    47.51s         Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =    47.51s             Checking existence of `Alert (First Match)`
+    t =    47.88s             Capturing element debug description
+    t =    48.50s         Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =    48.50s             Checking existence of `Alert (First Match)`
+    t =    48.59s             Capturing element debug description
+    t =    49.49s         Checking `Expect predicate `existsNoRetry == 1` for object Alert (First Match)`
+    t =    49.49s             Checking existence of `Alert (First Match)`
+    t =    49.65s             Capturing element debug description
+    t =    49.65s         Checking existence of `Alert (First Match)`
+    t =    49.77s     Collecting debug information to assist test failure triage
+    t =    49.77s         Requesting snapshot of accessibility hierarchy for app with pid 3358
+    t =    49.97s     Waiting 20.0s for "Library" Button to exist
+    t =    50.99s         Checking `Expect predicate `existsNoRetry == 1` for object "Library" Button`
+    t =    50.99s             Checking existence of `"Library" Button`
+    t =    51.48s     Tap "Library" Button
+    t =    51.48s         Wait for app.shelfbound.Shelfbound to idle
+    t =    51.49s         Find the "Library" Button
+    t =    51.70s         Check for interrupting elements affecting "Library" Button
+    t =    51.97s         Synthesize event
+    t =    52.57s         Wait for app.shelfbound.Shelfbound to idle
+    t =    54.99s     Added attachment named '01 Library on first launch'
+    t =    54.99s Library: empty, offers importing files
+    t =    54.99s     Waiting 10.0s for "library.importFiles" Button to exist
+    t =    56.01s         Checking `Expect predicate `existsNoRetry == 1` for object "library.importFiles" Button`
+    t =    56.01s             Checking existence of `"library.importFiles" Button`
+    t =    56.43s     Added attachment named '02 Library: empty, offers importing files'
+    t =    56.43s Tab bar: Discover, Search, Library, History, Settings
+    t =    56.43s     Checking existence of `"Discover" Button`
+    t =    56.47s     Checking existence of `"Search" Button`
+    t =    56.52s     Checking existence of `"Library" Button`
+    t =    56.60s     Checking existence of `"History" Button`
+    t =    56.71s     Checking existence of `"Settings" Button`
+    t =    56.83s     Tap "Discover" Button
+    t =    56.83s         Wait for app.shelfbound.Shelfbound to idle
+    t =    56.84s         Find the "Discover" Button
+    t =    56.95s         Check for interrupting elements affecting "Discover" Button
+    t =    57.14s         Synthesize event
+    t =    57.49s         Wait for app.shelfbound.Shelfbound to idle
+    t =    60.08s     Waiting 10.0s for "Discover" NavigationBar to exist
+    t =    61.12s         Checking `Expect predicate `existsNoRetry == 1` for object "Discover" NavigationBar`
+    t =    61.13s             Checking existence of `"Discover" NavigationBar`
+    t =    61.62s     Added attachment named '03 Tab bar: Discover, Search, Library, History, Settings'
+    t =    61.63s Add repository: check
+    t =    61.63s     Waiting 5.0s for "Add repository" Button to exist
+    t =    62.65s         Checking `Expect predicate `existsNoRetry == 1` for object "Add repository" Button`
+    t =    62.65s             Checking existence of `"Add repository" Button`
+    t =    62.81s     Tap "Add repository" Button
+    t =    62.81s         Wait for app.shelfbound.Shelfbound to idle
+    t =    62.82s         Find the "Add repository" Button
+    t =    62.92s         Check for interrupting elements affecting "plus" Button
+    t =    63.11s         Synthesize event
+    t =    63.57s         Wait for app.shelfbound.Shelfbound to idle
+    t =    64.63s     Waiting 10.0s for TextField (First Match) to exist
+    t =    65.67s         Checking `Expect predicate `existsNoRetry == 1` for object TextField (First Match)`
+    t =    65.67s             Checking existence of `TextField (First Match)`
+    t =    66.65s     Tap TextField (First Match)
+    t =    66.65s         Wait for app.shelfbound.Shelfbound to idle
+    t =    66.66s         Find the TextField (First Match)
+    t =    67.30s         Check for interrupting elements affecting "https://someone.github.io/repo" TextField
+    t =    67.48s         Synthesize event
+    t =    67.81s         Wait for app.shelfbound.Shelfbound to idle
+    t =    72.71s     Type 'https://reaffirmed...' into "https://someone.github.io/repo" TextField
+    t =    72.71s         Wait for app.shelfbound.Shelfbound to idle
+    t =    72.95s         Find the "https://someone.github.io/repo" TextField
+    t =    76.23s         Check for interrupting elements affecting "https://someone.github.io/repo" TextField
+    t =    76.51s         Synthesize event
+    t =    77.52s         Wait for app.shelfbound.Shelfbound to idle
+    t =    77.55s     Waiting 5.0s for "Check repository" Button to exist
+    t =    78.62s         Checking `Expect predicate `existsNoRetry == 1` for object "Check repository" Button`
+    t =    78.62s             Checking existence of `"Check repository" Button`
+    t =    79.30s     Tap "Check repository" Button
+    t =    79.30s         Wait for app.shelfbound.Shelfbound to idle
+    t =    79.30s         Find the "Check repository" Button
+    t =    88.80s         Check for interrupting elements affecting "Check repository" Button
+    t =    89.72s         Synthesize event
+    t =    90.38s         Wait for app.shelfbound.Shelfbound to idle
+    t =    90.72s     Waiting 30.0s for "About this repository" StaticText to exist
+    t =    91.77s         Checking `Expect predicate `existsNoRetry == 1` for object "About this repository" StaticText`
+    t =    91.78s             Checking existence of `"About this repository" StaticText`
+    t =    94.86s     Added attachment named '04 Add repository: check'
+    t =    94.86s Add repository: added
+    t =    94.87s     Checking existence of `"Add repository" Button`
+    t =    98.27s     Waiting 5.0s for "Add repository" Button to exist
+    t =    99.32s         Checking `Expect predicate `existsNoRetry == 1` for object "Add repository" Button`
+    t =    99.33s             Checking existence of `"Add repository" Button`
+    t =    99.88s     Tap "Add repository" Button
+    t =    99.88s         Wait for app.shelfbound.Shelfbound to idle
+    t =    99.89s         Find the "Add repository" Button
+    t =   100.56s         Check for interrupting elements affecting "Add repository" Button
+    t =   101.13s         Synthesize event
+    t =   101.17s             Scroll element to visible
+    t =   101.19s             Find the "Add repository" Button
+    t =   101.91s             Computed hit point {201, 462.33333333333326} after scrolling to visible
+    t =   102.33s         Wait for app.shelfbound.Shelfbound to idle
+    t =   103.42s     Waiting 10.0s for "Discover" NavigationBar to exist
+    t =   104.43s         Checking `Expect predicate `existsNoRetry == 1` for object "Discover" NavigationBar`
+    t =   104.43s             Checking existence of `"Discover" NavigationBar`
+    t =   106.48s     Added attachment named '05 Add repository: added'
+    t =   106.48s Repository sources
+    t =   106.48s     Waiting 15.0s for "browse.repo" Button to exist
+    t =   107.52s         Checking `Expect predicate `existsNoRetry == 1` for object "browse.repo" Button`
+    t =   107.52s             Checking existence of `"browse.repo" Button`
+    t =   109.46s     Tap "browse.repo" Button
+    t =   109.46s         Wait for app.shelfbound.Shelfbound to idle
+    t =   109.47s         Find the "browse.repo" Button
+    t =   110.39s         Check for interrupting elements affecting "browse.repo" Button
+    t =   110.52s         Synthesize event
+    t =   110.93s         Wait for app.shelfbound.Shelfbound to idle
+    t =   111.44s     Waiting 30.0s for "Install" Button to exist
+    t =   112.50s         Checking `Expect predicate `existsNoRetry == 1` for object "Install" Button`
+    t =   112.51s             Checking existence of `"Install" Button`
+    t =   115.88s     Added attachment named '06 Repository sources'
+    t =   115.88s Install WeebCentral
+    t =   115.89s     Waiting 15.0s for Cell (First Match) to exist
+    t =   116.92s         Checking `Expect predicate `existsNoRetry == 1` for object Cell (First Match)`
+    t =   116.92s             Checking existence of `Cell (First Match)`
+    t =   117.51s     Checking existence of `"Install" Button`
+    t =   118.28s     Tap "Install" Button
+    t =   118.29s         Wait for app.shelfbound.Shelfbound to idle
+    t =   118.29s         Find the "Install" Button
+    t =   118.81s         Check for interrupting elements affecting "Install" Button
+    t =   118.99s         Synthesize event
+    t =   119.33s         Wait for app.shelfbound.Shelfbound to idle
+    t =   119.34s     Waiting 45.0s for "Installed" StaticText to exist
+    t =   120.39s         Checking `Expect predicate `existsNoRetry == 1` for object "Installed" StaticText`
+    t =   120.39s             Checking existence of `"Installed" StaticText`
+    t =   121.42s     Added attachment named '07 Install WeebCentral'
+    t =   121.42s Install AO3
+    t =   121.42s     Waiting 15.0s for Cell (First Match) to exist
+    t =   122.45s         Checking `Expect predicate `existsNoRetry == 1` for object Cell (First Match)`
+    t =   122.46s             Checking existence of `Cell (First Match)`
+    t =   122.81s     Checking existence of `"Install" Button`
+    t =   123.21s     Tap "Install" Button
+    t =   123.21s         Wait for app.shelfbound.Shelfbound to idle
+    t =   123.22s         Find the "Install" Button
+    t =   123.47s         Check for interrupting elements affecting "Install" Button
+    t =   123.62s         Synthesize event
+    t =   123.95s         Wait for app.shelfbound.Shelfbound to idle
+    t =   123.98s     Waiting 45.0s for "Installed" StaticText to exist
+    t =   124.99s         Checking `Expect predicate `existsNoRetry == 1` for object "Installed" StaticText`
+    t =   124.99s             Checking existence of `"Installed" StaticText`
+    t =   126.03s     Added attachment named '08 Install AO3'
+    t =   126.04s Settings: allow explicit sources
+    t =   126.04s     Tap "Settings" Button
+    t =   126.04s         Wait for app.shelfbound.Shelfbound to idle
+    t =   126.05s         Find the "Settings" Button
+    t =   126.23s         Check for interrupting elements affecting "gearshape" Button
+    t =   126.39s         Synthesize event
+    t =   126.79s         Wait for app.shelfbound.Shelfbound to idle
+    t =   183.67s     Checking existence of `Button (First Match)`
+    t =   185.23s     Swipe up Target Application 'app.shelfbound.Shelfbound'
+    t =   185.23s         Wait for app.shelfbound.Shelfbound to idle
+    t =   185.24s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   185.38s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   185.51s         Synthesize event
+    t =   185.98s         Wait for app.shelfbound.Shelfbound to idle
+    t =   189.17s     Checking existence of `Button (First Match)`
+    t =   190.46s     Swipe up Target Application 'app.shelfbound.Shelfbound'
+    t =   190.46s         Wait for app.shelfbound.Shelfbound to idle
+    t =   190.46s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   190.58s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   190.71s         Synthesize event
+    t =   191.17s         Wait for app.shelfbound.Shelfbound to idle
+    t =   194.35s     Checking existence of `Button (First Match)`
+    t =   196.17s     Find the Button (First Match)
+    t =   196.93s     Checking existence of `"Show sources rated up to, Mature" Button`
+    t =   197.65s     Find the "Show sources rated up to, Mature" Button
+    t =   198.50s     Checking existence of `"Show sources rated up to, Mature" Button`
+    t =   199.27s     Find the "Show sources rated up to, Mature" Button
+    t =   200.46s     Waiting 5.0s for "Show sources rated up to, Mature" Button to exist
+    t =   201.52s         Checking `Expect predicate `existsNoRetry == 1` for object "Show sources rated up to, Mature" Button`
+    t =   201.55s             Checking existence of `"Show sources rated up to, Mature" Button`
+    t =   202.63s     Tap "Show sources rated up to, Mature" Button
+    t =   202.63s         Wait for app.shelfbound.Shelfbound to idle
+    t =   202.65s         Find the "Show sources rated up to, Mature" Button
+    t =   203.32s         Check for interrupting elements affecting "Show sources rated up to, Mature" Button
+    t =   203.55s         Synthesize event
+    t =   203.93s         Wait for app.shelfbound.Shelfbound to idle
+    t =   205.98s     Waiting 5.0s for "Explicit" Button to exist
+    t =   207.05s         Checking `Expect predicate `existsNoRetry == 1` for object "Explicit" Button`
+    t =   207.06s             Checking existence of `"Explicit" Button`
+    t =   207.46s     Tap "Explicit" Button
+    t =   207.46s         Wait for app.shelfbound.Shelfbound to idle
+    t =   207.46s         Find the "Explicit" Button
+    t =   207.67s         Check for interrupting elements affecting "Explicit" Button
+    t =   207.84s         Synthesize event
+    t =   208.18s         Wait for app.shelfbound.Shelfbound to idle
+    t =   211.57s     Added attachment named '09 Settings: allow explicit sources'
+    t =   211.58s Settings: accounts
+    t =   211.58s     Checking existence of `"settings.accounts" Button`
+    t =   212.49s     Swipe down Target Application 'app.shelfbound.Shelfbound'
+    t =   212.49s         Wait for app.shelfbound.Shelfbound to idle
+    t =   212.50s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   212.61s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   212.76s         Synthesize event
+    t =   213.22s         Wait for app.shelfbound.Shelfbound to idle
+    t =   216.40s     Checking existence of `"settings.accounts" Button`
+    t =   217.07s     Find the "settings.accounts" Button
+    t =   217.33s     Checking existence of `"settings.accounts" Button`
+    t =   217.56s     Find the "settings.accounts" Button
+    t =   217.78s     Checking existence of `"settings.accounts" Button`
+    t =   218.04s     Find the "settings.accounts" Button
+    t =   218.24s     Checking existence of `"settings.accounts" Button`
+    t =   218.42s     Find the "settings.accounts" Button
+    t =   218.63s     Checking existence of `"settings.accounts" Button`
+    t =   218.89s     Find the "settings.accounts" Button
+    t =   219.24s     Waiting 5.0s for "settings.accounts" Button to exist
+    t =   220.32s         Checking `Expect predicate `existsNoRetry == 1` for object "settings.accounts" Button`
+    t =   220.33s             Checking existence of `"settings.accounts" Button`
+    t =   220.62s     Tap "settings.accounts" Button
+    t =   220.62s         Wait for app.shelfbound.Shelfbound to idle
+    t =   220.63s         Find the "settings.accounts" Button
+    t =   221.03s         Check for interrupting elements affecting "settings.accounts" Button
+    t =   221.17s         Synthesize event
+    t =   221.47s         Wait for app.shelfbound.Shelfbound to idle
+    t =   221.62s     Waiting 10.0s for "account.source" Button to exist
+    t =   222.67s         Checking `Expect predicate `existsNoRetry == 1` for object "account.source" Button`
+    t =   222.67s             Checking existence of `"account.source" Button`
+    t =   223.63s     Added attachment named '10 Settings: accounts'
+    t =   223.63s Settings: AO3 account, signed out
+    t =   223.63s     Checking existence of `"account.source" Button`
+    t =   223.93s     Tap "account.source" Button
+    t =   223.93s         Wait for app.shelfbound.Shelfbound to idle
+    t =   223.94s         Find the "account.source" Button
+    t =   224.11s         Check for interrupting elements affecting "account.source" Button
+    t =   224.22s         Synthesize event
+    t =   224.54s         Wait for app.shelfbound.Shelfbound to idle
+    t =   225.06s     Waiting 10.0s for "Sign in to Archive of Our Own" Button to exist
+    t =   226.07s         Checking `Expect predicate `existsNoRetry == 1` for object "Sign in to Archive of Our Own" Button`
+    t =   226.07s             Checking existence of `"Sign in to Archive of Our Own" Button`
+    t =   226.27s     Checking existence of `Button (Element at index 0)`
+    t =   226.36s     Tap Button (Element at index 0)
+    t =   226.36s         Wait for app.shelfbound.Shelfbound to idle
+    t =   226.37s         Find the Button (Element at index 0)
+    t =   226.46s         Check for interrupting elements affecting "BackButton" Button
+    t =   226.59s         Synthesize event
+    t =   226.93s         Wait for app.shelfbound.Shelfbound to idle
+    t =   228.39s     Checking existence of `Button (Element at index 0)`
+    t =   228.47s     Tap Button (Element at index 0)
+    t =   228.47s         Wait for app.shelfbound.Shelfbound to idle
+    t =   228.47s         Find the Button (Element at index 0)
+    t =   228.53s         Check for interrupting elements affecting "BackButton" Button
+    t =   228.59s         Synthesize event
+    t =   228.91s         Wait for app.shelfbound.Shelfbound to idle
+    t =   230.79s     Added attachment named '11 Settings: AO3 account, signed out'
+    t =   230.80s Settings: backup
+    t =   230.80s     Checking existence of `Button (First Match)`
+    t =   231.21s     Find the Button (First Match)
+    t =   231.70s     Checking existence of `"Back up library" Button`
+    t =   232.17s     Find the "Back up library" Button
+    t =   232.79s     Checking existence of `"Back up library" Button`
+    t =   233.23s     Find the "Back up library" Button
+    t =   233.79s     Checking existence of `"Back up library" Button`
+    t =   234.42s     Find the "Back up library" Button
+    t =   235.07s     Checking existence of `"Back up library" Button`
+    t =   235.51s     Find the "Back up library" Button
+    t =   236.26s     Checking existence of `"Back up library" Button`
+    t =   236.93s     Find the "Back up library" Button
+    t =   237.68s     Checking existence of `"Back up library" Button`
+    t =   238.27s     Checking existence of `Button (First Match)`
+    t =   239.06s     Added attachment named '12 Settings: backup'
+    t =   239.07s Discover with sources installed
+    t =   239.07s     Tap "Discover" Button
+    t =   239.07s         Wait for app.shelfbound.Shelfbound to idle
+    t =   239.07s         Find the "Discover" Button
+    t =   239.20s         Check for interrupting elements affecting "book" Button
+    t =   239.32s         Synthesize event
+    t =   239.86s         Wait for app.shelfbound.Shelfbound to idle
+    t =   241.63s     Checking existence of `"Discover" NavigationBar`
+    t =   241.88s     Checking existence of `Button (Element at index 0)`
+    t =   242.03s     Tap Button (Element at index 0)
+    t =   242.03s         Wait for app.shelfbound.Shelfbound to idle
+    t =   242.05s         Find the Button (Element at index 0)
+    t =   242.37s         Check for interrupting elements affecting "BackButton" Button
+    t =   242.74s         Synthesize event
+    t =   243.28s         Wait for app.shelfbound.Shelfbound to idle
+    t =   246.06s     Checking existence of `"Discover" NavigationBar`
+    t =   246.32s     Checking existence of `"Discover" NavigationBar`
+    t =   246.51s     Checking existence of `"Discover" NavigationBar`
+    t =   252.79s     Checking existence of `"Discover" NavigationBar`
+    t =   253.25s     Checking existence of `SearchField (First Match)`
+    t =   263.97s     Added attachment named '13 Discover with sources installed'
+    t =   263.97s Discover scrolled
+    t =   263.98s     Press Target Application 'app.shelfbound.Shelfbound'[0.04, 0.85] for 0.1 seconds, then drag to Target Application 'app.shelfbound.Shelfbound'[0.04, 0.15] with velocity of 500.00 pixels per second, and then hold for 0.0 seconds 
+    t =   263.98s         Wait for app.shelfbound.Shelfbound to idle
+    t =   263.99s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   264.13s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   264.26s         Synthesize event
+    t =   264.27s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   264.34s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   264.44s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   264.55s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   264.63s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   266.31s         Wait for app.shelfbound.Shelfbound to idle
+    t =   268.04s     Press Target Application 'app.shelfbound.Shelfbound'[0.04, 0.85] for 0.1 seconds, then drag to Target Application 'app.shelfbound.Shelfbound'[0.04, 0.15] with velocity of 500.00 pixels per second, and then hold for 0.0 seconds 
+    t =   268.05s         Wait for app.shelfbound.Shelfbound to idle
+    t =   268.05s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   268.28s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   268.47s         Synthesize event
+    t =   268.47s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   268.59s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   268.83s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   269.01s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   269.13s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   270.76s         Wait for app.shelfbound.Shelfbound to idle
+    t =   274.88s     Added attachment named '14 Discover scrolled'
+    t =   274.88s Search tab
+    t =   274.88s     Tap "Search" Button
+    t =   274.88s         Wait for app.shelfbound.Shelfbound to idle
+    t =   274.89s         Find the "Search" Button
+    t =   275.06s         Check for interrupting elements affecting "magnifyingglass" Button
+    t =   275.24s         Synthesize event
+    t =   275.74s         Wait for app.shelfbound.Shelfbound to idle
+    t =   278.45s     Checking existence of `"Search" NavigationBar`
+    t =   278.96s     Checking existence of `"Search" NavigationBar`
+    t =   279.10s     Checking existence of `"Search" NavigationBar`
+    t =   279.23s     Checking existence of `"Search" NavigationBar`
+    t =   279.31s     Checking existence of `"Search" NavigationBar`
+    t =   279.43s     Checking existence of `SearchField (First Match)`
+    t =   280.04s     Find the SearchField (First Match)
+    t =   280.38s     Checking existence of `"Clear text" Button`
+    t =   280.64s     Checking existence of `"Cancel" Button`
+    t =   280.70s     Checking existence of `"Close" Button`
+    t =   281.78s     Waiting 10.0s for "Search" NavigationBar to exist
+    t =   282.80s         Checking `Expect predicate `existsNoRetry == 1` for object "Search" NavigationBar`
+    t =   282.83s             Checking existence of `"Search" NavigationBar`
+    t =   282.92s     Waiting 10.0s for "browse.source" Button to exist
+    t =   283.97s         Checking `Expect predicate `existsNoRetry == 1` for object "browse.source" Button`
+    t =   283.97s             Checking existence of `"browse.source" Button`
+    t =   284.55s     Added attachment named '15 Search tab'
+    t =   284.56s Search all sources
+    t =   284.56s     Tap "Search" Button
+    t =   284.56s         Wait for app.shelfbound.Shelfbound to idle
+    t =   284.56s         Find the "Search" Button
+    t =   284.72s         Check for interrupting elements affecting "magnifyingglass" Button
+    t =   284.85s         Synthesize event
+    t =   285.23s         Wait for app.shelfbound.Shelfbound to idle
+    t =   286.00s     Checking existence of `"Search" NavigationBar`
+    t =   286.15s     Checking existence of `"Search" NavigationBar`
+    t =   286.55s     Checking existence of `"Search" NavigationBar`
+    t =   286.70s     Checking existence of `"Search" NavigationBar`
+    t =   286.83s     Checking existence of `"Search" NavigationBar`
+    t =   286.91s     Checking existence of `SearchField (First Match)`
+    t =   287.13s     Find the SearchField (First Match)
+    t =   287.28s     Checking existence of `"Clear text" Button`
+    t =   287.45s     Checking existence of `"Cancel" Button`
+    t =   287.51s     Checking existence of `"Close" Button`
+    t =   288.60s     Waiting 10.0s for SearchField (First Match) to exist
+    t =   289.65s         Checking `Expect predicate `existsNoRetry == 1` for object SearchField (First Match)`
+    t =   289.66s             Checking existence of `SearchField (First Match)`
+    t =   290.01s     Tap SearchField (First Match)
+    t =   290.01s         Wait for app.shelfbound.Shelfbound to idle
+    t =   290.02s         Find the SearchField (First Match)
+    t =   290.17s         Check for interrupting elements affecting "Search all sources" SearchField
+    t =   290.31s         Synthesize event
+    t =   290.67s         Wait for app.shelfbound.Shelfbound to idle
+    t =   293.15s     Type 'solo leveling
+' into "Search all sources" SearchField
+    t =   293.15s         Wait for app.shelfbound.Shelfbound to idle
+    t =   293.30s         Find the "Search all sources" SearchField
+    t =   293.79s         Check for interrupting elements affecting "Search all sources" SearchField
+    t =   293.95s         Synthesize event
+    t =   294.44s         Wait for app.shelfbound.Shelfbound to idle
+    t =   295.01s     Waiting 45.0s for "work.result" Button to exist
+    t =   296.06s         Checking `Expect predicate `existsNoRetry == 1` for object "work.result" Button`
+    t =   296.07s             Checking existence of `"work.result" Button`
+    t =   299.62s     Added attachment named '16 Search all sources'
+    t =   299.63s Search results by source
+    t =   299.63s     Waiting 5.0s for "By source" Button to exist
+    t =   300.67s         Checking `Expect predicate `existsNoRetry == 1` for object "By source" Button`
+    t =   300.69s             Checking existence of `"By source" Button`
+    t =   300.87s     Tap "By source" Button
+    t =   300.87s         Wait for app.shelfbound.Shelfbound to idle
+    t =   300.89s         Find the "By source" Button
+    t =   301.03s         Check for interrupting elements affecting "By source" Button
+    t =   301.18s         Synthesize event
+    t =   301.68s         Wait for app.shelfbound.Shelfbound to idle
+    t =   304.28s     Added attachment named '17 Search results by source'
+    t =   304.28s Search results merged
+    t =   304.28s     Checking existence of `"Merged" Button`
+    t =   304.45s     Tap "Merged" Button
+    t =   304.45s         Wait for app.shelfbound.Shelfbound to idle
+    t =   304.46s         Find the "Merged" Button
+    t =   304.57s         Check for interrupting elements affecting "Merged" Button
+    t =   304.75s         Synthesize event
+    t =   305.06s         Wait for app.shelfbound.Shelfbound to idle
+    t =   306.64s     Added attachment named '18 Search results merged'
+    t =   306.65s Search results as covers
+    t =   306.65s     Waiting 5.0s for "search.layout" Button to exist
+    t =   307.65s         Checking `Expect predicate `existsNoRetry == 1` for object "search.layout" Button`
+    t =   307.65s             Checking existence of `"search.layout" Button`
+    t =   307.85s     Tap "search.layout" Button
+    t =   307.85s         Wait for app.shelfbound.Shelfbound to idle
+    t =   307.85s         Find the "search.layout" Button
+    t =   307.95s         Check for interrupting elements affecting "search.layout" Button
+    t =   308.05s         Synthesize event
+    t =   308.36s         Wait for app.shelfbound.Shelfbound to idle
+    t =   309.69s     Waiting 10.0s for "work.result" Button to exist
+    t =   310.72s         Checking `Expect predicate `existsNoRetry == 1` for object "work.result" Button`
+    t =   310.72s             Checking existence of `"work.result" Button`
+    t =   313.43s     Added attachment named '19 Search results as covers'
+    t =   313.44s Search results back to the list
+    t =   313.44s     Waiting 5.0s for "search.layout" Button to exist
+    t =   314.46s         Checking `Expect predicate `existsNoRetry == 1` for object "search.layout" Button`
+    t =   314.47s             Checking existence of `"search.layout" Button`
+    t =   314.62s     Tap "search.layout" Button
+    t =   314.62s         Wait for app.shelfbound.Shelfbound to idle
+    t =   314.63s         Find the "search.layout" Button
+    t =   314.73s         Check for interrupting elements affecting "search.layout" Button
+    t =   314.83s         Synthesize event
+    t =   315.15s         Wait for app.shelfbound.Shelfbound to idle
+    t =   317.28s     Checking existence of `"Clear text" Button`
+    t =   317.38s     Tap "Clear text" Button
+    t =   317.38s         Wait for app.shelfbound.Shelfbound to idle
+    t =   317.39s         Find the "Clear text" Button
+    t =   317.46s         Check for interrupting elements affecting "Clear text" Button
+    t =   317.56s         Synthesize event
+    t =   317.89s         Wait for app.shelfbound.Shelfbound to idle
+    t =   318.31s     Checking existence of `"Cancel" Button`
+    t =   318.72s     Checking existence of `"Close" Button`
+    t =   318.88s     Tap "Close" Button
+    t =   318.88s         Wait for app.shelfbound.Shelfbound to idle
+    t =   318.89s         Find the "Close" Button
+    t =   319.01s         Check for interrupting elements affecting "Close" Button
+    t =   319.09s         Synthesize event
+    t =   319.39s         Wait for app.shelfbound.Shelfbound to idle
+    t =   321.55s     Added attachment named '20 Search results back to the list'
+    t =   321.55s WeebCentral: source page before searching
+    t =   321.55s     Tap "Search" Button
+    t =   321.55s         Wait for app.shelfbound.Shelfbound to idle
+    t =   321.55s         Find the "Search" Button
+    t =   321.65s         Check for interrupting elements affecting "magnifyingglass" Button
+    t =   321.77s         Synthesize event
+    t =   322.09s         Wait for app.shelfbound.Shelfbound to idle
+    t =   322.85s     Checking existence of `"Search" NavigationBar`
+    t =   323.01s     Checking existence of `"Search" NavigationBar`
+    t =   323.17s     Checking existence of `"Search" NavigationBar`
+    t =   323.41s     Checking existence of `"Search" NavigationBar`
+    t =   323.53s     Checking existence of `"Search" NavigationBar`
+    t =   323.64s     Checking existence of `SearchField (First Match)`
+    t =   323.72s     Find the SearchField (First Match)
+    t =   323.84s     Checking existence of `"Clear text" Button`
+    t =   323.93s     Checking existence of `"Cancel" Button`
+    t =   323.99s     Checking existence of `"Close" Button`
+    t =   325.04s     Checking existence of `"browse.source" Button`
+    t =   325.29s     Find the "browse.source" Button
+    t =   325.62s     Checking existence of `"browse.source" Button`
+    t =   326.44s     Find the "browse.source" Button
+    t =   327.37s     Checking existence of `"browse.source" Button`
+    t =   327.69s     Find the "browse.source" Button
+    t =   328.69s     Checking existence of `"browse.source" Button`
+    t =   329.28s     Find the "browse.source" Button
+    t =   329.80s     Checking existence of `"browse.source" Button`
+    t =   329.95s     Find the "browse.source" Button
+    t =   330.13s     Checking existence of `"browse.source" Button`
+    t =   330.29s     Find the "browse.source" Button
+    t =   330.50s     Checking existence of `"browse.source" Button`
+    t =   330.66s     Find the "browse.source" Button
+    t =   330.86s     Checking existence of `"browse.source" Button`
+    t =   331.03s     Find the "browse.source" Button
+    t =   331.31s     Checking existence of `"browse.source" Button`
+    t =   331.48s     Find the "browse.source" Button
+    t =   331.96s     Checking existence of `"browse.source" Button`
+    t =   332.23s     Find the "browse.source" Button
+    t =   332.57s     Waiting 20.0s for "browse.source" Button to exist
+    t =   333.59s         Checking `Expect predicate `existsNoRetry == 1` for object "browse.source" Button`
+    t =   333.59s             Checking existence of `"browse.source" Button`
+    t =   333.79s     Tap "browse.source" Button
+    t =   333.79s         Wait for app.shelfbound.Shelfbound to idle
+    t =   333.80s         Find the "browse.source" Button
+    t =   333.97s         Check for interrupting elements affecting "browse.source" Button
+    t =   334.08s         Synthesize event
+    t =   334.43s         Wait for app.shelfbound.Shelfbound to idle
+    t =   334.85s     Waiting 10.0s for SearchField (First Match) to exist
+    t =   335.92s         Checking `Expect predicate `existsNoRetry == 1` for object SearchField (First Match)`
+    t =   335.92s             Checking existence of `SearchField (First Match)`
+    t =   342.58s     Added attachment named '21 WeebCentral: source page before searching'
+    t =   342.58s WeebCentral: search results
+    t =   342.58s     Tap SearchField (First Match)
+    t =   342.58s         Wait for app.shelfbound.Shelfbound to idle
+    t =   342.58s         Find the SearchField (First Match)
+    t =   342.86s         Check for interrupting elements affecting "Search" SearchField
+    t =   343.16s         Synthesize event
+    t =   343.52s         Wait for app.shelfbound.Shelfbound to idle
+    t =   343.94s     Type 'solo leveling
+' into "Search" SearchField
+    t =   343.94s         Wait for app.shelfbound.Shelfbound to idle
+    t =   344.61s         Find the "Search" SearchField
+    t =   346.22s         Check for interrupting elements affecting "Search" SearchField
+    t =   346.45s         Synthesize event
+    t =   346.98s         Wait for app.shelfbound.Shelfbound to idle
+    t =   348.01s     Waiting 45.0s for "work.result" Button to exist
+    t =   349.06s         Checking `Expect predicate `existsNoRetry == 1` for object "work.result" Button`
+    t =   349.06s             Checking existence of `"work.result" Button`
+    t =   354.09s     Added attachment named '22 WeebCentral: search results'
+    t =   354.10s WeebCentral: filter chip menu
+    t =   354.10s     Waiting 5.0s for "filter.chip" Button to exist
+    t =   355.14s         Checking `Expect predicate `existsNoRetry == 1` for object "filter.chip" Button`
+    t =   355.14s             Checking existence of `"filter.chip" Button`
+    t =   355.43s     Tap "filter.chip" Button
+    t =   355.43s         Wait for app.shelfbound.Shelfbound to idle
+    t =   355.44s         Find the "filter.chip" Button
+    t =   355.63s         Check for interrupting elements affecting "filter.chip" Button
+    t =   355.71s         Synthesize event
+    t =   356.03s         Wait for app.shelfbound.Shelfbound to idle
+    t =   357.77s     Added attachment named '23 WeebCentral: filter chip menu'
+    t =   357.77s WeebCentral: filter chip chosen, results reloading
+    t =   357.77s     Get number of matches for: Descendants matching type Button
+    t =   358.06s     Tap Button (Element at index 1)
+    t =   358.06s         Wait for app.shelfbound.Shelfbound to idle
+    t =   358.07s         Find the Button (Element at index 1)
+    t =   358.53s         Check for interrupting elements affecting "Popularity" Button
+    t =   359.00s         Synthesize event
+    t =   359.38s         Wait for app.shelfbound.Shelfbound to idle
+    t =   361.26s     Added attachment named '24 WeebCentral: filter chip chosen, results reloading'
+    t =   361.26s WeebCentral: results after the filter change
+    t =   361.26s     Waiting 45.0s for "work.result" Button to exist
+    t =   362.29s         Checking `Expect predicate `existsNoRetry == 1` for object "work.result" Button`
+    t =   362.29s             Checking existence of `"work.result" Button`
+    t =   365.43s     Added attachment named '25 WeebCentral: results after the filter change'
+    t =   365.43s WeebCentral: all filters screen
+    t =   365.43s     Waiting 5.0s for "filters.all" Button to exist
+    t =   366.45s         Checking `Expect predicate `existsNoRetry == 1` for object "filters.all" Button`
+    t =   366.46s             Checking existence of `"filters.all" Button`
+    t =   366.57s     Tap "filters.all" Button
+    t =   366.57s         Wait for app.shelfbound.Shelfbound to idle
+    t =   366.57s         Find the "filters.all" Button
+    t =   366.66s         Check for interrupting elements affecting "filters.all" Button
+    t =   366.76s         Synthesize event
+    t =   367.09s         Wait for app.shelfbound.Shelfbound to idle
+    t =   368.17s     Waiting 5.0s for "filters.apply" Button to exist
+    t =   369.19s         Checking `Expect predicate `existsNoRetry == 1` for object "filters.apply" Button`
+    t =   369.19s             Checking existence of `"filters.apply" Button`
+    t =   370.99s     Added attachment named '26 WeebCentral: all filters screen'
+    t =   370.99s WeebCentral: all filters screen scrolled
+    t =   370.99s     Swipe up Target Application 'app.shelfbound.Shelfbound'
+    t =   370.99s         Wait for app.shelfbound.Shelfbound to idle
+    t =   371.00s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   371.14s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   371.27s         Synthesize event
+    t =   371.71s         Wait for app.shelfbound.Shelfbound to idle
+    t =   374.03s     Tap "Cancel" Button
+    t =   374.03s         Wait for app.shelfbound.Shelfbound to idle
+    t =   374.04s         Find the "Cancel" Button
+    t =   374.28s         Check for interrupting elements affecting "Cancel" Button
+    t =   374.44s         Synthesize event
+    t =   374.78s         Wait for app.shelfbound.Shelfbound to idle
+    t =   376.99s     Added attachment named '27 WeebCentral: all filters screen scrolled'
+    t =   376.99s WeebCentral: series page
+    t =   376.99s     Tap "work.result" Button
+    t =   376.99s         Wait for app.shelfbound.Shelfbound to idle
+    t =   377.00s         Find the "work.result" Button
+    t =   378.47s         Check for interrupting elements affecting "work.result" Button
+    t =   378.66s         Synthesize event
+    t =   379.16s         Wait for app.shelfbound.Shelfbound to idle
+    t =   380.54s     Waiting 45.0s for Button (First Match) to exist
+    t =   381.62s         Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =   381.62s             Checking existence of `Button (First Match)`
+    t =   385.89s             Capturing element debug description
+    t =   386.54s         Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =   386.54s             Checking existence of `Button (First Match)`
+    t =   390.03s     Added attachment named '28 WeebCentral: series page'
+    t =   390.03s WeebCentral: series chapters
+    t =   390.04s     Swipe up Target Application 'app.shelfbound.Shelfbound'
+    t =   390.04s         Wait for app.shelfbound.Shelfbound to idle
+    t =   390.05s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   390.21s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   390.33s         Synthesize event
+    t =   390.78s         Wait for app.shelfbound.Shelfbound to idle
+    t =   394.26s     Added attachment named '29 WeebCentral: series chapters'
+    t =   394.26s WeebCentral: reader
+    t =   394.27s     Swipe down Target Application 'app.shelfbound.Shelfbound'
+    t =   394.27s         Wait for app.shelfbound.Shelfbound to idle
+    t =   394.27s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   394.40s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   394.51s         Synthesize event
+    t =   394.93s         Wait for app.shelfbound.Shelfbound to idle
+    t =   397.31s     Waiting 5.0s for Button (First Match) to exist
+    t =   398.32s         Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =   398.32s             Checking existence of `Button (First Match)`
+    t =   399.37s     Tap Button (First Match)
+    t =   399.37s         Wait for app.shelfbound.Shelfbound to idle
+    t =   399.38s         Find the Button (First Match)
+    t =   399.94s         Check for interrupting elements affecting "Start reading" Button
+    t =   400.08s         Synthesize event
+    t =   400.41s         Wait for app.shelfbound.Shelfbound to idle
+    t =   412.97s     Added attachment named '30 WeebCentral: reader'
+    t =   412.98s WeebCentral: reader controls
+    t =   412.98s     Tap Target Application 'app.shelfbound.Shelfbound'[0.50, 0.50]
+    t =   412.98s         Wait for app.shelfbound.Shelfbound to idle
+    t =   412.98s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   413.46s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   414.19s         Synthesize event
+    t =   414.20s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   414.37s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   414.49s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   414.90s         Wait for app.shelfbound.Shelfbound to idle
+    t =   416.22s     Added attachment named '31 WeebCentral: reader controls'
+    t =   416.23s WeebCentral: reader scrolled
+    t =   416.24s     Swipe up Target Application 'app.shelfbound.Shelfbound'
+    t =   416.24s         Wait for app.shelfbound.Shelfbound to idle
+    t =   416.25s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   416.85s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   417.09s         Synthesize event
+    t =   417.60s         Wait for app.shelfbound.Shelfbound to idle
+    t =   423.02s     Checking existence of `"Close reader" Button`
+    t =   423.35s     Tap "Close reader" Button
+    t =   423.35s         Wait for app.shelfbound.Shelfbound to idle
+    t =   423.35s         Find the "Close reader" Button
+    t =   423.63s         Check for interrupting elements affecting "chevron.down" Button
+    t =   424.08s         Synthesize event
+    t =   424.42s         Wait for app.shelfbound.Shelfbound to idle
+    t =   426.12s     Added attachment named '32 WeebCentral: reader scrolled'
+    t =   426.12s WeebCentral: tapping a tag searches for it
+    t =   426.12s     Checking existence of `"work.tag" Button`
+    t =   426.61s     Find the "work.tag" Button
+    t =   427.00s     Checking existence of `"work.tag" Button`
+    t =   428.01s     Find the "work.tag" Button
+    t =   428.63s     Tap "work.tag" Button
+    t =   428.63s         Wait for app.shelfbound.Shelfbound to idle
+    t =   428.63s         Find the "work.tag" Button
+    t =   428.88s         Check for interrupting elements affecting "work.tag" Button
+    t =   429.01s         Synthesize event
+    t =   429.34s         Wait for app.shelfbound.Shelfbound to idle
+    t =   430.04s     Waiting 45.0s for "work.result" Button to exist
+    t =   431.09s         Checking `Expect predicate `existsNoRetry == 1` for object "work.result" Button`
+    t =   431.09s             Checking existence of `"work.result" Button`
+    t =   431.75s             Capturing element debug description
+    t =   432.13s         Checking `Expect predicate `existsNoRetry == 1` for object "work.result" Button`
+    t =   432.13s             Checking existence of `"work.result" Button`
+    t =   435.09s     Checking existence of `Button (Element at index 0)`
+    t =   435.24s     Tap Button (Element at index 0)
+    t =   435.24s         Wait for app.shelfbound.Shelfbound to idle
+    t =   435.24s         Find the Button (Element at index 0)
+    t =   435.34s         Check for interrupting elements affecting "BackButton" Button
+    t =   435.44s         Synthesize event
+    t =   435.91s         Wait for app.shelfbound.Shelfbound to idle
+    t =   439.49s     Added attachment named '33 WeebCentral: tapping a tag searches for it'
+    t =   439.49s WeebCentral: multi-select menu after one tap
+    t =   439.49s     Waiting 2.0s for "filter.chip" Button to exist
+    t =   440.52s         Checking `Expect predicate `existsNoRetry == 1` for object "filter.chip" Button`
+    t =   440.53s             Checking existence of `"filter.chip" Button`
+    t =   441.03s             Capturing element debug description
+    t =   441.50s         Checking `Expect predicate `existsNoRetry == 1` for object "filter.chip" Button`
+    t =   441.50s             Checking existence of `"filter.chip" Button`
+    t =   441.80s             Capturing element debug description
+    t =   441.80s         Checking existence of `"filter.chip" Button`
+    t =   442.35s     Collecting debug information to assist test failure triage
+    t =   442.35s         Requesting snapshot of accessibility hierarchy for app with pid 26464
+    t =   442.77s     Checking existence of `Button (Element at index 0)`
+    t =   442.92s     Tap Button (Element at index 0)
+    t =   442.92s         Wait for app.shelfbound.Shelfbound to idle
+    t =   442.92s         Find the Button (Element at index 0)
+    t =   443.03s         Check for interrupting elements affecting "BackButton" Button
+    t =   443.19s         Synthesize event
+    t =   443.56s         Wait for app.shelfbound.Shelfbound to idle
+    t =   445.67s     Checking existence of `"filter.chip" Button`
+    t =   446.08s     Find the Window (First Match)
+    t =   446.13s     Find the "filter.chip" Button
+    t =   446.39s     Find the "filter.chip" Button
+    t =   446.60s     Find the Window (First Match)
+    t =   446.62s     Press Target Application 'app.shelfbound.Shelfbound'[0.80, 0.17] for 0.1 seconds, then drag to Target Application 'app.shelfbound.Shelfbound'[0.20, 0.17] with velocity of 500.00 pixels per second, and then hold for 0.0 seconds 
+    t =   446.62s         Wait for app.shelfbound.Shelfbound to idle
+    t =   446.63s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   446.71s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   446.82s         Synthesize event
+    t =   446.82s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   446.88s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   446.95s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   447.01s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   447.08s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   447.93s         Wait for app.shelfbound.Shelfbound to idle
+    t =   450.54s     Find the "filter.chip" Button
+    t =   450.91s     Find the "filter.chip" Button
+    t =   451.18s     Find the "filter.chip" Button
+    t =   451.55s     Find the "filter.chip" Button
+    t =   452.04s     Find the "filter.chip" Button
+    t =   452.37s     Tap Target Application 'app.shelfbound.Shelfbound'[0.00, 0.00] -> (211.7, 146.7)
+    t =   452.37s         Wait for app.shelfbound.Shelfbound to idle
+    t =   452.38s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   452.46s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   452.57s         Synthesize event
+    t =   452.58s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   452.64s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   452.76s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   453.12s         Wait for app.shelfbound.Shelfbound to idle
+    t =   455.01s     Get number of matches for: Descendants matching type Button
+    t =   455.15s     Tap Button (Element at index 0)
+    t =   455.15s         Wait for app.shelfbound.Shelfbound to idle
+    t =   455.16s         Find the Button (Element at index 0)
+    t =   455.25s         Check for interrupting elements affecting "Manga" Button
+    t =   455.38s         Synthesize event
+    t =   455.69s         Wait for app.shelfbound.Shelfbound to idle
+    t =   458.19s     Added attachment named '34 WeebCentral: multi-select menu after one tap'
+    t =   458.19s WeebCentral: multi-select menu closed
+    t =   458.19s     Tap Target Application 'app.shelfbound.Shelfbound'[0.50, 0.05]
+    t =   458.19s         Wait for app.shelfbound.Shelfbound to idle
+    t =   458.20s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   458.28s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   458.35s         Synthesize event
+    t =   458.35s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   458.38s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   458.43s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   458.76s         Wait for app.shelfbound.Shelfbound to idle
+    t =   461.97s     Added attachment named '35 WeebCentral: multi-select menu closed'
+    t =   461.97s AO3: source page before searching
+    t =   461.97s     Tap "Search" Button
+    t =   461.97s         Wait for app.shelfbound.Shelfbound to idle
+    t =   461.98s         Find the "Search" Button
+    t =   462.06s         Check for interrupting elements affecting "magnifyingglass" Button
+    t =   462.11s         Synthesize event
+    t =   462.12s             Scroll element to visible
+    t =   462.13s             Find the "magnifyingglass" Button
+    t =   462.19s             Computed hit point {-1, -1} after scrolling to visible
+    t =   462.50s         Wait for app.shelfbound.Shelfbound to idle
+    t =   464.25s     Checking existence of `"Search" NavigationBar`
+    t =   464.44s     Checking existence of `Button (Element at index 0)`
+    t =   464.51s     Tap Button (Element at index 0)
+    t =   464.51s         Wait for app.shelfbound.Shelfbound to idle
+    t =   464.52s         Find the Button (Element at index 0)
+    t =   464.65s         Check for interrupting elements affecting "Close" Button
+    t =   464.74s         Synthesize event
+    t =   465.07s         Wait for app.shelfbound.Shelfbound to idle
+    t =   466.97s     Checking existence of `"Search" NavigationBar`
+    t =   467.05s     Checking existence of `Button (Element at index 0)`
+    t =   467.13s     Tap Button (Element at index 0)
+    t =   467.13s         Wait for app.shelfbound.Shelfbound to idle
+    t =   467.13s         Find the Button (Element at index 0)
+    t =   467.19s         Check for interrupting elements affecting "BackButton" Button
+    t =   467.26s         Synthesize event
+    t =   467.61s         Wait for app.shelfbound.Shelfbound to idle
+    t =   469.24s     Checking existence of `"Search" NavigationBar`
+    t =   469.31s     Checking existence of `"Search" NavigationBar`
+    t =   469.37s     Checking existence of `"Search" NavigationBar`
+    t =   469.42s     Checking existence of `SearchField (First Match)`
+    t =   469.51s     Find the SearchField (First Match)
+    t =   469.62s     Checking existence of `"Clear text" Button`
+    t =   469.73s     Checking existence of `"Cancel" Button`
+    t =   469.77s     Checking existence of `"Close" Button`
+    t =   470.81s     Checking existence of `"browse.source" Button`
+    t =   470.95s     Find the "browse.source" Button
+    t =   471.10s     Checking existence of `"browse.source" Button`
+    t =   471.23s     Find the "browse.source" Button
+    t =   471.39s     Checking existence of `"browse.source" Button`
+    t =   471.50s     Find the "browse.source" Button
+    t =   471.63s     Checking existence of `"browse.source" Button`
+    t =   471.71s     Find the "browse.source" Button
+    t =   471.80s     Checking existence of `"browse.source" Button`
+    t =   471.89s     Find the "browse.source" Button
+    t =   472.09s     Checking existence of `"browse.source" Button`
+    t =   472.23s     Find the "browse.source" Button
+    t =   472.35s     Checking existence of `"browse.source" Button`
+    t =   472.46s     Find the "browse.source" Button
+    t =   472.57s     Checking existence of `"browse.source" Button`
+    t =   472.66s     Find the "browse.source" Button
+    t =   472.75s     Checking existence of `"browse.source" Button`
+    t =   472.84s     Find the "browse.source" Button
+    t =   472.96s     Checking existence of `"browse.source" Button`
+    t =   473.06s     Find the "browse.source" Button
+    t =   473.24s     Waiting 20.0s for "browse.source" Button to exist
+    t =   474.29s         Checking `Expect predicate `existsNoRetry == 1` for object "browse.source" Button`
+    t =   474.29s             Checking existence of `"browse.source" Button`
+    t =   474.64s     Tap "browse.source" Button
+    t =   474.64s         Wait for app.shelfbound.Shelfbound to idle
+    t =   474.64s         Find the "browse.source" Button
+    t =   474.87s         Check for interrupting elements affecting "browse.source" Button
+    t =   475.03s         Synthesize event
+    t =   475.38s         Wait for app.shelfbound.Shelfbound to idle
+    t =   476.30s     Waiting 10.0s for SearchField (First Match) to exist
+    t =   477.34s         Checking `Expect predicate `existsNoRetry == 1` for object SearchField (First Match)`
+    t =   477.34s             Checking existence of `SearchField (First Match)`
+    t =   483.91s     Added attachment named '36 AO3: source page before searching'
+    t =   483.92s AO3: search (site unreachable from CI, not checked)
+    t =   483.92s     Tap SearchField (First Match)
+    t =   483.92s         Wait for app.shelfbound.Shelfbound to idle
+    t =   483.93s         Find the SearchField (First Match)
+    t =   484.17s         Check for interrupting elements affecting "Search" SearchField
+    t =   484.39s         Synthesize event
+    t =   484.84s         Wait for app.shelfbound.Shelfbound to idle
+    t =   486.63s     Type 'coffee shop
+' into "Search" SearchField
+    t =   486.63s         Wait for app.shelfbound.Shelfbound to idle
+    t =   487.40s         Find the "Search" SearchField
+    t =   488.96s         Check for interrupting elements affecting "Search" SearchField
+    t =   489.17s         Synthesize event
+    t =   489.77s         Wait for app.shelfbound.Shelfbound to idle
+    t =   498.86s     Added attachment named '37 AO3: search (site unreachable from CI, not checked)'
+    t =   498.86s AO3: filter chip menu
+    t =   498.86s     Waiting 5.0s for "filter.chip" Button to exist
+    t =   499.94s         Checking `Expect predicate `existsNoRetry == 1` for object "filter.chip" Button`
+    t =   499.94s             Checking existence of `"filter.chip" Button`
+    t =   500.45s     Tap "filter.chip" Button
+    t =   500.45s         Wait for app.shelfbound.Shelfbound to idle
+    t =   500.45s         Find the "filter.chip" Button
+    t =   500.88s         Check for interrupting elements affecting "filter.chip" Button
+    t =   501.01s         Synthesize event
+    t =   501.41s         Wait for app.shelfbound.Shelfbound to idle
+    t =   504.59s     Added attachment named '38 AO3: filter chip menu'
+    t =   504.59s AO3: filter chip chosen, results reloading
+    t =   504.59s     Get number of matches for: Descendants matching type Button
+    t =   504.79s     Tap Button (Element at index 1)
+    t =   504.79s         Wait for app.shelfbound.Shelfbound to idle
+    t =   504.80s         Find the Button (Element at index 1)
+    t =   505.05s         Check for interrupting elements affecting "Kudos" Button
+    t =   505.27s         Synthesize event
+    t =   505.68s         Wait for app.shelfbound.Shelfbound to idle
+    t =   507.62s     Added attachment named '39 AO3: filter chip chosen, results reloading'
+    t =   507.62s AO3: all filters screen
+    t =   507.63s     Waiting 5.0s for "filters.all" Button to exist
+    t =   508.67s         Checking `Expect predicate `existsNoRetry == 1` for object "filters.all" Button`
+    t =   508.67s             Checking existence of `"filters.all" Button`
+    t =   509.42s     Tap "filters.all" Button
+    t =   509.42s         Wait for app.shelfbound.Shelfbound to idle
+    t =   509.47s         Find the "filters.all" Button
+    t =   509.75s         Check for interrupting elements affecting "filters.all" Button
+    t =   509.87s         Synthesize event
+    t =   510.23s         Wait for app.shelfbound.Shelfbound to idle
+    t =   511.24s     Waiting 5.0s for "filters.apply" Button to exist
+    t =   512.24s         Checking `Expect predicate `existsNoRetry == 1` for object "filters.apply" Button`
+    t =   512.24s             Checking existence of `"filters.apply" Button`
+    t =   513.97s     Added attachment named '40 AO3: all filters screen'
+    t =   513.98s AO3: all filters screen scrolled
+    t =   513.98s     Swipe up Target Application 'app.shelfbound.Shelfbound'
+    t =   513.98s         Wait for app.shelfbound.Shelfbound to idle
+    t =   513.99s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   514.16s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   514.36s         Synthesize event
+    t =   514.86s         Wait for app.shelfbound.Shelfbound to idle
+    t =   518.09s     Tap "Cancel" Button
+    t =   518.09s         Wait for app.shelfbound.Shelfbound to idle
+    t =   518.32s         Find the "Cancel" Button
+    t =   519.24s         Check for interrupting elements affecting "Cancel" Button
+    t =   520.21s         Synthesize event
+    t =   520.64s         Wait for app.shelfbound.Shelfbound to idle
+    t =   522.75s     Added attachment named '41 AO3: all filters screen scrolled'
+    t =   522.76s AO3: multi-select menu after one tap
+    t =   522.76s     Waiting 2.0s for "filter.chip" Button to exist
+    t =   523.79s         Checking `Expect predicate `existsNoRetry == 1` for object "filter.chip" Button`
+    t =   523.79s             Checking existence of `"filter.chip" Button`
+    t =   523.95s     Checking existence of `"filter.chip" Button`
+    t =   524.48s     Added attachment named '42 AO3: multi-select menu after one tap'
+    t =   524.48s AO3: multi-select menu closed
+    t =   524.48s     Tap Target Application 'app.shelfbound.Shelfbound'[0.50, 0.05]
+    t =   524.48s         Wait for app.shelfbound.Shelfbound to idle
+    t =   524.48s         Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   524.53s         Check for interrupting elements affecting "Shelfbound" Application
+    t =   524.59s         Synthesize event
+    t =   524.60s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   524.63s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   524.69s             Find the Target Application 'app.shelfbound.Shelfbound'
+    t =   525.02s         Wait for app.shelfbound.Shelfbound to idle
+    t =   528.29s     Added attachment named '43 AO3: multi-select menu closed'
+    t =   528.29s Library after reading
+    t =   528.29s     Tap "Library" Button
+    t =   528.29s         Wait for app.shelfbound.Shelfbound to idle
+    t =   528.30s         Find the "Library" Button
+    t =   528.67s         Check for interrupting elements affecting "bookmark" Button
+    t =   528.85s         Synthesize event
+    t =   529.23s         Wait for app.shelfbound.Shelfbound to idle
+    t =   533.66s     Added attachment named '44 Library after reading'
+    t =   533.67s History
+    t =   533.67s     Tap "History" Button
+    t =   533.67s         Wait for app.shelfbound.Shelfbound to idle
+    t =   533.68s         Find the "History" Button
+    t =   534.23s         Check for interrupting elements affecting "clock" Button
+    t =   534.92s         Synthesize event
+    t =   535.90s         Wait for app.shelfbound.Shelfbound to idle
+    t =   538.44s     Waiting 10.0s for "History" NavigationBar to exist
+    t =   539.49s         Checking `Expect predicate `existsNoRetry == 1` for object "History" NavigationBar`
+    t =   539.49s             Checking existence of `"History" NavigationBar`
+    t =   541.91s     Added attachment named '45 History'
+    t =   541.92s Tear Down
+Test Case '-[ShelfboundUITests.WalkthroughUITests testWalkthrough]' passed (543.186 seconds).
+Test Suite 'WalkthroughUITests' passed at 2026-11-29 20:36:23.697.
+	 Executed 1 test, with 0 failures (0 unexpected) in 543.186 (543.188) seconds
+Test Suite 'ShelfboundUITests.xctest' passed at 2026-11-29 20:36:23.698.
+	 Executed 1 test, with 0 failures (0 unexpected) in 543.186 (543.190) seconds
+Test Suite 'All tests' passed at 2026-11-29 20:36:23.699.
+	 Executed 1 test, with 0 failures (0 unexpected) in 543.186 (543.195) seconds
+2026-11-29 20:36:36.330 xcodebuild[22344:63680] [MT] IDETestOperationsObserverDebug: 637.332 elapsed -- Testing started completed.
+2026-11-29 20:36:36.331 xcodebuild[22344:63680] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-11-29 20:36:36.331 xcodebuild[22344:63680] [MT] IDETestOperationsObserverDebug: 637.332 sec, +637.332 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/_temp/Walkthrough.xcresult
+
+** TEST EXECUTE SUCCEEDED **
+
+Testing started
