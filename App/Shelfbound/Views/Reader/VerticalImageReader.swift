@@ -243,7 +243,9 @@ final class VerticalImageReaderController: UIViewController, UICollectionViewDat
         wheel.allowedScrollTypesMask = .all
         wheel.maximumNumberOfTouches = 0
         collectionView.addGestureRecognizer(wheel)
-        view.addInteraction(UIPencilInteraction(delegate: self))
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        view.addInteraction(pencil)
         applyGestureOptions()
     }
 

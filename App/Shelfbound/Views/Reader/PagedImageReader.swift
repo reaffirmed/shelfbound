@@ -155,7 +155,9 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
         super.viewDidLoad()
         view.backgroundColor = options.background
         installPageController()
-        view.addInteraction(UIPencilInteraction(delegate: self))
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        view.addInteraction(pencil)
     }
 
     /// Sets up the page controller for sliding or curling pages. Curling is built in to

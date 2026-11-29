@@ -143,6 +143,9 @@ public struct WorkRecord: Codable, Sendable, Hashable, Identifiable {
         (work?.tags ?? summary.tags ?? []) + (work?.categories ?? [])
     }
 
+    /// Linked to at least one tracking site.
+    public var isTracked: Bool { !(trackers ?? [:]).isEmpty }
+
     public var trackerLinks: [TrackerLink] {
         (trackers ?? [:]).values.sorted { $0.tracker < $1.tracker }
     }
