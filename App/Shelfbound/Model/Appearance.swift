@@ -127,7 +127,6 @@ struct LockScreen: View {
     @State private var failures = 0
     @State private var waitUntil: Date?
     @State private var authenticating = false
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -161,9 +160,11 @@ struct LockScreen: View {
             .padding(24)
         }
         .accessibilityElement(children: .contain)
-        .task { if scenePhase == .active { await unlock() } }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await unlock() } }
+        // This sits in its own window, outside the scene's SwiftUI phases, so it goes by
+        // the app's state. Face ID itself makes the app inactive, which isn't a new try.
+        .task { if UIApplication.shared.applicationState == .active { await unlock() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await unlock() }
         }
     }
 
@@ -184,6 +185,46 @@ struct LockScreen: View {
                 waitUntil = Date().addingTimeInterval(seconds)
             }
         }
+    }
+}
+
+/// A window over everything else (sheets and the reader too) for the lock screen and the
+/// app switcher cover.
+@MainActor
+enum SecurityOverlay {
+    private static var window: UIWindow?
+
+    static func update(locked: Bool, cover: Bool, model: AppModel) {
+        guard locked || cover else {
+            window?.isHidden = true
+            window = nil
+            return
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        let content = SecurityOverlayView().environment(model)
+        if let window, window.windowScene === scene, let host = window.rootViewController as? UIHostingController<AnyView> {
+            host.rootView = AnyView(content)
+            window.isHidden = false
+            return
+        }
+        let host = UIHostingController(rootView: AnyView(content))
+        host.view.backgroundColor = .clear
+        let overlay = UIWindow(windowScene: scene)
+        overlay.windowLevel = .alert + 1
+        overlay.overrideUserInterfaceStyle = model.settings.appTheme.interfaceStyle
+        overlay.rootViewController = host
+        overlay.isHidden = false
+        window = overlay
+    }
+}
+
+/// The lock screen when locked, otherwise the app switcher cover.
+private struct SecurityOverlayView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.isLocked { LockScreen() } else { PrivacyCover() }
     }
 }
 

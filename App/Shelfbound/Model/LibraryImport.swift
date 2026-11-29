@@ -34,13 +34,19 @@ final class LibraryImport {
     var done: Int { items.filter { if case .waiting = $0.status { return false }; if case .searching = $0.status { return false }; return true }.count }
     var added: Int { items.filter { if case .added = $0.status { return true }; return false }.count }
 
-    /// Reads a Paperback backup (zip), an Aidoku backup, or a text file of links.
+    /// Reads a Paperback backup (zip), an Aidoku backup, a Tachiyomi or Mihon backup
+    /// (.tachibk, gzipped), or a text file of links.
     func load(fileAt url: URL) throws {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
         var files = [url.lastPathComponent: data]
-        if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) { files = try Self.unzip(url) }
+        if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
+            files = try Self.unzip(url)
+        } else if Gzip.isGzip(data) {
+            // Tachiyomi and Mihon backups are gzipped protobuf, whatever the file is called.
+            files = ["backup.tachibk": try AppModel.unwrapTachiyomi(data)]
+        }
         let batch = try LibraryImporter.parse(files: files)
         set(batch)
     }
@@ -132,8 +138,23 @@ final class LibraryImport {
         let readIDs = work.readChapterNumbers.isEmpty
             ? work.lastReadChapterNumber.map { ChapterMatcher.ids(in: record.chapters, through: $0) } ?? []
             : ChapterMatcher.ids(in: record.chapters, numbered: work.readChapterNumbers)
+        // The other app's categories become shelves, made the first time one is seen.
+        for name in work.categories where !name.isEmpty {
+            if let id = model.library.allShelves.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.id {
+                model.setShelf(id, contains: true, [key])
+            } else {
+                _ = model.createShelf(named: name, adding: [key])
+            }
+        }
+        let note = work.note?.trimmingCharacters(in: .whitespacesAndNewlines)
         model.updateRecord(key) { record in
             record.inLibrary = true
+            if let note, !note.isEmpty, (record.note ?? "").isEmpty { record.note = note }
+            if !work.trackers.isEmpty {
+                var trackers = record.trackers ?? [:]
+                for link in work.trackers where trackers[link.tracker] == nil { trackers[link.tracker] = link }
+                record.trackers = trackers
+            }
             record.addedAt = record.addedAt ?? work.addedAt ?? Date()
             record.readChapterIDs.formUnion(readIDs)
             record.newChapterIDs.removeAll { readIDs.contains($0) }

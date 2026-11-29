@@ -356,6 +356,32 @@ public enum ReaderDocument {
         document.body.classList.remove("translated");
         resetMarks();
       };
+
+      // Read aloud: the text of each block as shown (translated or not), the first block
+      // on screen, and marking the block being read.
+      window.__shelfBlockTexts = function () {
+        window.__shelfParagraphs();
+        return JSON.stringify(blocks.map((el) => el.textContent.trim()));
+      };
+      window.__shelfVisibleBlock = function () {
+        window.__shelfParagraphs();
+        for (let i = 0; i < blocks.length; i++) {
+          if (blocks[i].getBoundingClientRect().bottom > 8) return i;
+        }
+        return 0;
+      };
+      let speaking = null;
+      window.__shelfSpeaking = function (i, follow) {
+        if (speaking) { speaking.style.backgroundColor = ""; speaking.style.borderRadius = ""; }
+        speaking = i >= 0 ? blocks[i] : null;
+        if (!speaking) return;
+        speaking.style.backgroundColor = "rgba(127, 127, 127, 0.16)";
+        speaking.style.borderRadius = "6px";
+        const r = speaking.getBoundingClientRect();
+        if (follow && (r.top < 0 || r.bottom > window.innerHeight)) {
+          window.scrollBy({ top: r.top - window.innerHeight * 0.2, behavior: "smooth" });
+        }
+      };
     })();
     """#
 }

@@ -37,6 +37,8 @@ struct PendingSearch: Equatable {
 /// A web page to open in the in-app browser.
 struct BrowserLink: Identifiable, Equatable {
     let url: URL
+    /// Sent with the first request, for image hosts that want to know the page asking.
+    var headers: [String: String]? = nil
     var id: URL { url }
 }
 
@@ -1392,6 +1394,24 @@ final class AppModel {
             BackgroundWork.scheduleRefresh(interval: settings.updateInterval)
         }
         if settings.badgeNewChapters != old.badgeNewChapters { refreshBadge() }
+    }
+
+    // MARK: - Sync
+
+    /// The library with every open reader's latest place in it, for sync to write.
+    func libraryForSync() -> LibraryState {
+        flushPositions()
+        return library
+    }
+
+    /// The library merged with other devices' copies.
+    func applySynced(_ merged: LibraryState) {
+        flushPositions()
+        guard merged != library else { return }
+        library = merged
+        scheduleSave()
+        refreshBadge()
+        widgets.update(library: library, badge: settings.badgeNewChapters)
     }
 
     // MARK: - Backup

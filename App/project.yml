@@ -121,7 +121,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: app.shelfbound.links
             CFBundleURLSchemes: [shelfbound]
-        UIBackgroundModes: [fetch, processing]
+        UIBackgroundModes: [fetch, processing, audio]
         BGTaskSchedulerPermittedIdentifiers:
           - app.shelfbound.Shelfbound.refresh
           - app.shelfbound.Shelfbound.catchup

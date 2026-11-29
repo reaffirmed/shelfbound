@@ -38,6 +38,16 @@ struct SettingsView: View {
                     Toggle(isOn: $model.settings.keepScreenAwake) {
                         Label { Text("Keep screen awake") } icon: { RowIcon(systemImage: "sun.max", color: Color(hex: "#D9971C")) }
                     }
+                    NavigationLink {
+                        ReaderSettingsView()
+                    } label: {
+                        Label { Text("Reader") } icon: { RowIcon(systemImage: "book.pages", color: Color(hex: "#7A5AF8")) }
+                    }
+                    NavigationLink {
+                        InsightsView()
+                    } label: {
+                        Label { Text("Reading insights") } icon: { RowIcon(systemImage: "chart.bar", color: Color(hex: "#2F8F6A")) }
+                    }
                 }
 
                 Section {
@@ -57,6 +67,11 @@ struct SettingsView: View {
                         ForEach(LibraryGrouping.allCases) { Text($0.label).tag($0) }
                     } label: {
                         Label { Text("Group library by") } icon: { RowIcon(systemImage: "square.stack.3d.up", color: Color(.systemGray)) }
+                    }
+                    NavigationLink {
+                        LibrarySettingsView()
+                    } label: {
+                        Label { Text("Library and updates") } icon: { RowIcon(systemImage: "arrow.triangle.2.circlepath", color: Color(hex: "#3A7BD5")) }
                     }
                 } header: {
                     Text("Library")
@@ -91,8 +106,26 @@ struct SettingsView: View {
                         row("Accounts", icon: "person.crop.circle", color: Color(hex: "#9E2A2B"), value: accountsValue)
                     }
                     .accessibilityIdentifier("settings.accounts")
+                    NavigationLink {
+                        TrackingSettingsView()
+                    } label: {
+                        row("Tracking", icon: "chart.line.uptrend.xyaxis", color: Color(hex: "#3A7BD5"), value: trackingValue)
+                    }
                 } footer: {
-                    Text("Sign in to a site one of your sources supports, to import your lists from it and read works for signed-in users.")
+                    Text("Sign in to a site one of your sources supports, to import your lists from it and read works for signed-in users. Tracking keeps AniList, MyAnimeList or MangaUpdates up to date as you read.")
+                }
+
+                Section {
+                    NavigationLink {
+                        AppearanceSettingsView()
+                    } label: {
+                        row("Appearance", icon: "paintbrush", color: Color(hex: "#C2477B"), value: model.settings.appTheme == .system ? "" : model.settings.appTheme.label)
+                    }
+                    NavigationLink {
+                        PrivacySettingsView()
+                    } label: {
+                        row("Privacy", icon: "lock", color: Color(hex: "#6E6E73"), value: model.settings.incognito ? "Incognito" : model.settings.appLock ? "Locked" : "")
+                    }
                 }
 
                 Section {
@@ -116,6 +149,12 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(restoring)
+                    NavigationLink {
+                        BackupSyncSettingsView()
+                    } label: {
+                        row("Automatic backups and sync", icon: "icloud", color: Color(hex: "#3A7BD5"),
+                            value: LibrarySyncService.shared.isOn ? "Syncing" : model.settings.autoBackup == .off ? "" : model.settings.autoBackup.label)
+                    }
                 } header: {
                     Text("Backup")
                 } footer: {
@@ -128,6 +167,11 @@ struct SettingsView: View {
                     } label: {
                         row("Downloads", icon: "arrow.down.circle", color: .shelfAccent,
                             value: model.downloads.blockedHosts.isEmpty ? model.downloads.totalBytes.byteString : "Needs a browser check")
+                    }
+                    NavigationLink {
+                        StorageView()
+                    } label: {
+                        row("Storage", icon: "internaldrive", color: Color(.systemGray), value: "")
                     }
                 }
 
@@ -246,6 +290,11 @@ struct SettingsView: View {
         if names.count == 1 { return names[0] }
         if names.count > 1 { return "\(names.count) signed in" }
         return model.accountSources.isEmpty ? "" : "Not signed in"
+    }
+
+    private var trackingValue: String {
+        let count = TrackerKind.allCases.filter { model.trackers.isSignedIn($0) }.count
+        return count == 0 ? "" : count == 1 ? "1 site" : "\(count) sites"
     }
 
     private var lastCheckFooter: String {

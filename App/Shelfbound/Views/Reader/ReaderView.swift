@@ -40,6 +40,7 @@ struct ReaderView: View {
             UIApplication.shared.isIdleTimerDisabled = false
             model.saveNow()
         }
+        .readerOrientation(model.settings.readerOrientation)
     }
 }
 
@@ -84,11 +85,13 @@ struct ReaderContext {
         }
     }
 
-    func save(_ chapterID: String, progress: Double, page: Int? = nil) {
+    /// Saves the place. `words` or `pages` (the chapter's size) count towards Reading
+    /// insights when the chapter is finished.
+    func save(_ chapterID: String, progress: Double, page: Int? = nil, words: Int = 0, pages: Int = 0) {
         guard let chapter = chapter(chapterID) else { return }
         model.savePosition(ReadingPosition(chapterID: chapterID, chapterTitle: chapter.title, progress: progress, page: page), for: key)
         if progress >= 0.98, record?.isRead(chapterID) == false {
-            model.markRead(chapterID, in: key)
+            model.readerFinished(chapterID, in: key, words: words, pages: pages)
         }
     }
 
@@ -190,7 +193,10 @@ struct ReaderTopBar<Trailing: View>: View {
             .accessibilityLabel("Close reader")
             VStack(spacing: 1) {
                 Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    IncognitoBadge()
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             .frame(maxWidth: .infinity)
             trailing()
@@ -227,6 +233,8 @@ struct TextReaderScreen: View {
     @State private var showOriginal = false
     @State private var barsTouched = false
     @State private var htmlCache = ReaderHTMLCache()
+    @State private var autoScrolling = false
+    @State private var readAloud = ReadAloud()
 
     private var context: ReaderContext { ReaderContext(model: model, key: key) }
 
@@ -250,7 +258,7 @@ struct TextReaderScreen: View {
                     pullToAdvance: model.settings.autoAdvance && context.neighbour(of: chapterID, 1) != nil,
                     onProgress: { value in
                         progress = value
-                        context.save(chapterID, progress: value)
+                        context.save(chapterID, progress: value, words: words)
                     },
                     onTap: {
                         barsTouched = true
@@ -270,7 +278,9 @@ struct TextReaderScreen: View {
                         editingHighlight = context.record?.highlights?.first { $0.id == id }
                     },
                     onParagraphs: { paragraphs = $0 },
-                    onNext: { go(1) })
+                    onNext: { go(1) },
+                    autoScrollSpeed: autoScrolling ? model.settings.textScrollSpeed : 0,
+                    readAloud: readAloud)
                 .ignoresSafeArea(edges: .bottom)
             } else {
                 ChapterStatusView(phase: phase, dark: style.theme.isDark, retry: { Task { await load() } }) { content in
@@ -285,6 +295,14 @@ struct TextReaderScreen: View {
         .statusBarHidden(!chrome)
         .modifier(AutoHideBars(chrome: $chrome, touched: $barsTouched, ready: isLoaded))
         .task(id: chapterID) { await load() }
+        .readingClock(key, activity: Int(progress * 400), running: autoScrolling || (readAloud.isSpeaking && !readAloud.isPaused))
+        .autoStop($autoScrolling, minutes: model.settings.autoScrollStopMinutes)
+        .onAppear {
+            readAloud.onChapterEnd = {
+                if model.settings.autoAdvance, context.neighbour(of: chapterID, 1) != nil { go(1) } else { readAloud.stop() }
+            }
+        }
+        .onDisappear { readAloud.stop() }
         .sheet(isPresented: $showingStyle) {
             ReaderStyleSheet(key: key).presentationDetents([.medium, .large])
         }
@@ -390,14 +408,25 @@ struct TextReaderScreen: View {
         guard !Task.isCancelled, loading == chapterID else { return }
         if case let .loaded(content) = result { words = Self.wordCount(content) }
         phase = result
-        context.save(loading, progress: saved.progress)
+        context.save(loading, progress: saved.progress, words: words)
     }
 
     private func go(_ delta: Int) {
         guard let next = context.neighbour(of: chapterID, delta) else { return }
-        if delta > 0 { context.save(chapterID, progress: 1) }
+        if delta > 0 { context.save(chapterID, progress: 1, words: words) }
+        // Picking another chapter by hand stops reading aloud; running into it carries on.
+        if !readAloud.continueOnLoad { readAloud.stop() }
         Haptics.light()
         chapterID = next.id
+    }
+
+    private func toggleReadAloud() {
+        if readAloud.isSpeaking {
+            readAloud.stop()
+        } else {
+            autoScrolling = false
+            readAloud.start(rate: model.settings.speechRate, voiceID: model.settings.speechVoice)
+        }
     }
 
     static func wordCount(_ content: ChapterContent) -> Int {
@@ -414,6 +443,20 @@ struct TextReaderScreen: View {
         ) {
             Button { showingChapters = true } label: { Image(systemName: "list.bullet").frame(width: 44, height: 44) }
                 .accessibilityLabel("Chapters")
+            Menu {
+                Toggle(isOn: Binding(get: { autoScrolling }, set: { on in
+                    autoScrolling = on
+                    if on { readAloud.stop() }
+                })) {
+                    Label("Auto-scroll", systemImage: "arrow.down.to.line.compact")
+                }
+                Button { toggleReadAloud() } label: {
+                    Label(readAloud.isSpeaking ? "Stop reading aloud" : "Read aloud", systemImage: readAloud.isSpeaking ? "stop.fill" : "speaker.wave.2")
+                }
+            } label: {
+                Image(systemName: autoScrolling || readAloud.isSpeaking ? "play.circle.fill" : "play.circle").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Auto-scroll and read aloud")
             if ChapterTranslation.isAvailable {
                 Button { showingTranslation = true } label: {
                     Image(systemName: translateTarget == nil ? "translate" : "character.bubble.fill").frame(width: 44, height: 44)
@@ -423,6 +466,38 @@ struct TextReaderScreen: View {
             Button { showingStyle = true } label: { Image(systemName: "textformat.size").frame(width: 44, height: 44) }
                 .accessibilityLabel("Text and theme")
         }
+    }
+
+    /// Slower, the speed, faster, and stop, while the text scrolls by itself.
+    private var textScrollControls: some View {
+        @Bindable var model = model
+        return HStack {
+            Button { autoScrolling = false } label: { Label("Stop auto-scroll", systemImage: "stop.fill") }
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 36)
+            Spacer()
+            Stepper(value: $model.settings.textScrollSpeed, in: 5...200, step: 5) {
+                Text("Auto-scroll \(Int(model.settings.textScrollSpeed)) pt/s").font(.caption.monospacedDigit())
+            }
+            .accessibilityValue("\(Int(model.settings.textScrollSpeed)) points a second")
+        }
+    }
+
+    private var readAloudControls: some View {
+        HStack {
+            Button { readAloud.skip(-1) } label: { Label("Back a paragraph", systemImage: "backward.fill") }
+            Spacer()
+            Button { readAloud.isPaused ? readAloud.resume() : readAloud.pause() } label: {
+                Label(readAloud.isPaused ? "Resume reading aloud" : "Pause reading aloud",
+                      systemImage: readAloud.isPaused ? "play.fill" : "pause.fill")
+            }
+            Spacer()
+            Button { readAloud.skip(1) } label: { Label("Forward a paragraph", systemImage: "forward.fill") }
+            Spacer()
+            Button { readAloud.stop() } label: { Label("Stop reading aloud", systemImage: "stop.fill") }
+        }
+        .labelStyle(.iconOnly)
+        .frame(minHeight: 36)
     }
 
     private var bottomBar: some View {
@@ -439,6 +514,9 @@ struct TextReaderScreen: View {
             .foregroundStyle(.secondary)
             Slider(value: Binding(get: { progress }, set: { progress = $0; seek = $0 }), in: 0...1)
                 .accessibilityLabel("Position in chapter")
+            if autoScrolling { textScrollControls }
+            if readAloud.isSpeaking { readAloudControls }
+            ReaderQuickActions(key: key, chapterID: chapterID, showingChapters: $showingChapters)
             ChapterStepper(index: index, count: count) { go($0) }
         }
         .padding(.horizontal, 16)
@@ -467,6 +545,15 @@ struct PagedReaderScreen: View {
     @State private var prefetched: Set<String> = []
     @State private var barsTouched = false
     @State private var showingTint = false
+    @State private var pageAction: PageActionTarget?
+    @State private var webPage: BrowserLink?
+    /// Pages turning by themselves (Settings > Reader sets how often).
+    @State private var autoTurning = false
+    /// Pages shown on their own in two-page spreads, for this chapter.
+    @State private var singlePages: Set<Int> = []
+    /// Wider than tall, where two pages can show side by side.
+    @State private var wide = false
+    @Environment(\.colorScheme) private var appScheme
     /// How many times the page-turn hint has been shown; after a few, it stays away.
     @AppStorage("reader.pagedHintShown") private var hintShown = 0
 
@@ -478,16 +565,27 @@ struct PagedReaderScreen: View {
     private var context: ReaderContext { ReaderContext(model: model, key: key) }
     private var rightToLeft: Bool { context.record.map { model.readingMode($0) } != .pagedLeftToRight }
     private var panelByPanel: Bool { context.record?.settings.panelByPanel ?? false }
+    private var spread: Bool { context.record?.settings.twoPageSpread ?? true }
+    private var dark: Bool { model.settings.readerBackground.isDark(appScheme) }
+
+    private var options: PagedReaderOptions {
+        var options = PagedReaderOptions(settings: model.settings, crop: model.cropBorders(for: key),
+                                         autoTurn: autoTurning ? model.settings.autoTurnSeconds : 0)
+        options.allowsLongPress = true
+        return options
+    }
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            model.settings.readerBackground.color.ignoresSafeArea()
             if case let .loaded(.images(pages)) = phase {
                 PagedImageReader(
                     chapterID: chapterID, pages: pages, startPage: startPage, rightToLeft: rightToLeft,
                     panelByPanel: panelByPanel,
-                    spread: context.record?.settings.twoPageSpread ?? true,
+                    spread: spread,
                     coverAlone: context.record?.settings.spreadCoverAlone ?? true,
+                    options: options,
+                    singlePages: singlePages,
                     endTitle: "End of \(context.chapter(chapterID)?.title ?? "chapter")",
                     nextTitle: context.neighbour(of: chapterID, 1)?.title,
                     page: $page,
@@ -496,13 +594,18 @@ struct PagedReaderScreen: View {
                         withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() }
                     },
                     onNextChapter: { go(1) },
-                    onPreviousChapter: { go(-1, atEnd: true) })
+                    onPreviousChapter: { go(-1, atEnd: true) },
+                    onPageActions: { page, index in
+                        pageAction = PageActionTarget(page: page, chapterID: chapterID, index: index)
+                    },
+                    onOpenInWeb: { page in webPage = BrowserLink(url: page.url, headers: page.headers) },
+                    onToggleAutoTurn: toggleAutoTurn)
                 .ignoresSafeArea()
                 .onChange(of: page) { _, value in pageChanged(value, of: pages.count) }
             } else if case .loaded = phase {
-                ChapterStatusView(phase: .failed("This chapter has text, not pages. Switch the work to the text reader from its page."), dark: true, retry: {}, useContent: { _ in })
+                ChapterStatusView(phase: .failed("This chapter has text, not pages. Switch the work to the text reader from its page."), dark: dark, retry: {}, useContent: { _ in })
             } else {
-                ChapterStatusView(phase: phase, dark: true, retry: { Task { await load() } }) { phase = .loaded($0) }
+                ChapterStatusView(phase: phase, dark: dark, retry: { Task { await load() } }) { phase = .loaded($0) }
             }
             PageTint()
             if showHint, hintShown < 3, case .loaded = phase {
@@ -521,14 +624,47 @@ struct PagedReaderScreen: View {
         }
         .overlay(alignment: .top) { if chrome { topBar.transition(.opacity) } }
         .overlay(alignment: .bottom) { if chrome { bottomBar.transition(.opacity) } }
-        .environment(\.colorScheme, .dark)
-        .statusBarHidden(!chrome)
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear { wide = geometry.size.width > geometry.size.height }
+                    .onChange(of: geometry.size) { _, size in wide = size.width > size.height }
+            }
+        }
+        .environment(\.colorScheme, dark ? .dark : .light)
+        .statusBarHidden(!chrome && !model.settings.showStatusBar)
         .modifier(AutoHideBars(chrome: $chrome, touched: $barsTouched, ready: isLoaded))
         .task(id: chapterID) { await load() }
+        .readingClock(key, activity: page, running: autoTurning)
+        .autoStop($autoTurning, minutes: model.settings.autoScrollStopMinutes)
         .sheet(isPresented: $showingChapters) {
             ChapterListSheet(key: key, current: chapterID) { chapterID = $0 }
         }
         .sheet(isPresented: $showingTint) { PageTintSheet() }
+        .sheet(item: $pageAction) { target in
+            PageActionsSheet(
+                key: key, target: target, single: singleOption(for: target),
+                openInWeb: { webPage = BrowserLink(url: target.page.url, headers: target.page.headers) })
+        }
+        .sheet(item: $webPage) { InAppBrowser(link: $0) }
+    }
+
+    /// "Show this page on its own", when two pages show side by side.
+    private func singleOption(for target: PageActionTarget) -> (isSingle: Bool, toggle: () -> Void)? {
+        guard spread, wide, !panelByPanel, target.chapterID == chapterID else { return nil }
+        let index = target.index
+        return (singlePages.contains(index), { toggleSingle(index) })
+    }
+
+    private func toggleSingle(_ index: Int) {
+        if singlePages.contains(index) { singlePages.remove(index) } else { singlePages.insert(index) }
+    }
+
+    /// Apple Pencil, or the pause button: start or stop turning pages by themselves.
+    private func toggleAutoTurn() {
+        if model.settings.autoTurnSeconds <= 0 { model.settings.autoTurnSeconds = 10 }
+        autoTurning.toggle()
+        UIAccessibility.post(notification: .announcement, argument: autoTurning ? "Turning pages by themselves" : "Stopped turning pages")
     }
 
     private var pageCount: Int {
@@ -543,6 +679,7 @@ struct PagedReaderScreen: View {
         let result = await context.load(loading)
         // A late result for a chapter the person already left must not replace the new one.
         guard !Task.isCancelled, loading == chapterID else { return }
+        singlePages = []
         if case let .loaded(.images(pages)) = result {
             let start = startAtEnd ? max(0, pages.count - 1) : min(saved.page ?? 0, max(0, pages.count - 1))
             startPage = start
@@ -556,7 +693,7 @@ struct PagedReaderScreen: View {
     private func pageChanged(_ value: Int, of count: Int) {
         guard count > 0 else { return }
         let current = min(value, count - 1)
-        context.save(chapterID, progress: Double(current + 1) / Double(count), page: current)
+        context.save(chapterID, progress: Double(current + 1) / Double(count), page: current, pages: count)
         // Warm up the next chapter's first pages near the end.
         if value >= count - 3, let next = context.neighbour(of: chapterID, 1), !prefetched.contains(next.id) {
             prefetched.insert(next.id)
@@ -569,8 +706,12 @@ struct PagedReaderScreen: View {
     }
 
     private func go(_ delta: Int, atEnd: Bool = false) {
-        guard let next = context.neighbour(of: chapterID, delta) else { return }
-        if delta > 0 { context.save(chapterID, progress: 1, page: max(0, pageCount - 1)) }
+        guard let next = context.neighbour(of: chapterID, delta) else {
+            // The end of the last chapter: nothing left to turn to.
+            if delta > 0 { autoTurning = false }
+            return
+        }
+        if delta > 0 { context.save(chapterID, progress: 1, page: max(0, pageCount - 1), pages: pageCount) }
         Haptics.light()
         startAtEnd = atEnd
         chapterID = next.id
@@ -589,10 +730,21 @@ struct PagedReaderScreen: View {
                 Image(systemName: panelByPanel ? "rectangle.split.2x2.fill" : "rectangle.split.2x2").frame(width: 44, height: 44)
             }
             .accessibilityLabel(panelByPanel ? "Show whole pages" : "Read panel by panel")
+            if autoTurning {
+                Button { toggleAutoTurn() } label: { Image(systemName: "pause.fill").frame(width: 44, height: 44) }
+                    .accessibilityLabel("Stop turning pages")
+            }
             Button { showingChapters = true } label: { Image(systemName: "list.bullet").frame(width: 44, height: 44) }
                 .accessibilityLabel("Chapters")
-            ReadingModeMenu(key: key, showingTint: $showingTint)
+            ReadingModeMenu(key: key, showingTint: $showingTint, autoTurning: $autoTurning, pageOptions: currentPageOptions)
         }
+    }
+
+    /// The page showing, for the menu's "Page options" (the long press's twin, for VoiceOver).
+    private var currentPageOptions: (() -> Void)? {
+        guard case let .loaded(.images(pages)) = phase, pages.indices.contains(page) else { return nil }
+        let target = PageActionTarget(page: pages[page], chapterID: chapterID, index: page)
+        return { pageAction = target }
     }
 
     private var bottomBar: some View {
@@ -611,6 +763,7 @@ struct PagedReaderScreen: View {
                 .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
                 .accessibilityLabel("Page")
             }
+            ReaderQuickActions(key: key, chapterID: chapterID, showingChapters: $showingChapters)
             ChapterStepper(index: context.index(of: chapterID), count: context.chapters.count) { go($0) }
         }
         .padding(.horizontal, 16)
@@ -649,12 +802,18 @@ struct VerticalReaderScreen: View {
     /// Auto-scroll stopped by a tap. The speed stays chosen, so it can pick up again.
     @State private var autoScrollPaused = false
     @State private var showingTint = false
+    @State private var pageAction: PageActionTarget?
+    @State private var webPage: BrowserLink?
+    @State private var pageActionsRequest = 0
+    @Environment(\.colorScheme) private var appScheme
 
     private var context: ReaderContext { ReaderContext(model: model, key: key) }
+    private var dark: Bool { model.settings.readerBackground.isDark(appScheme) }
+    private var isAutoScrolling: Bool { !autoScrollPaused && model.autoScrollSpeed(for: key) > 0 }
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            model.settings.readerBackground.color.ignoresSafeArea()
             if !strip.isEmpty {
                 VerticalImageReader(
                     chapters: strip, start: start, seek: $seek,
@@ -673,10 +832,17 @@ struct VerticalReaderScreen: View {
                         barsTouched = true
                         autoScrollPaused = true
                         withAnimation(.easeInOut(duration: 0.2)) { chrome = true }
-                    })
+                    },
+                    options: VerticalReaderOptions(settings: model.settings, crop: model.cropBorders(for: key)),
+                    pageActionsRequest: pageActionsRequest,
+                    onPageActions: { page, chapter, index in
+                        pageAction = PageActionTarget(page: page, chapterID: chapter, index: index)
+                    },
+                    onOpenInWeb: { page in webPage = BrowserLink(url: page.url, headers: page.headers) },
+                    onToggleAutoScroll: toggleAutoScroll)
                 .ignoresSafeArea()
             } else {
-                ChapterStatusView(phase: phase, dark: true, retry: { Task { await restart() } }) { content in
+                ChapterStatusView(phase: phase, dark: dark, retry: { Task { await restart() } }) { content in
                     if case let .images(pages) = content { startStrip(with: pages) }
                 }
             }
@@ -689,10 +855,18 @@ struct VerticalReaderScreen: View {
                 if chrome { bottomBar.transition(.opacity) }
             }
         }
-        .environment(\.colorScheme, .dark)
-        .statusBarHidden(!chrome)
+        .environment(\.colorScheme, dark ? .dark : .light)
+        .statusBarHidden(!chrome && !model.settings.showStatusBar)
         .modifier(AutoHideBars(chrome: $chrome, touched: $barsTouched, ready: !strip.isEmpty))
         .task { await restart() }
+        .readingClock(key, activity: Int(progress * 400), running: isAutoScrolling)
+        .autoStop(Binding(get: { isAutoScrolling }, set: { if !$0 { autoScrollPaused = true } }),
+                  minutes: model.settings.autoScrollStopMinutes)
+        .sheet(item: $pageAction) { target in
+            PageActionsSheet(key: key, target: target,
+                             openInWeb: { webPage = BrowserLink(url: target.page.url, headers: target.page.headers) })
+        }
+        .sheet(item: $webPage) { InAppBrowser(link: $0) }
         .onChange(of: chapterID) { _, id in
             // Picked from the chapter list (not from scrolling): start over there.
             if id != visibleChapter { Task { await restart() } }
@@ -811,22 +985,37 @@ struct VerticalReaderScreen: View {
         if id != visibleChapter {
             // Scrolled into the next chapter: the one before is done.
             if context.index(of: id) > context.index(of: visibleChapter) {
-                context.save(visibleChapter, progress: 1)
+                context.save(visibleChapter, progress: 1, pages: pageCount(visibleChapter))
                 Haptics.light()
             }
             visibleChapter = id
             chapterID = id
         }
         progress = value
-        context.save(id, progress: value)
+        context.save(id, progress: value, pages: pageCount(id))
+    }
+
+    private func pageCount(_ id: String) -> Int {
+        strip.first { $0.id == id }?.pages.count ?? 0
     }
 
     /// The previous or next chapter from the bottom bar: the strip starts over there.
     private func go(_ delta: Int) {
         guard let next = context.neighbour(of: chapterID, delta) else { return }
-        if delta > 0 { context.save(chapterID, progress: 1) }
+        if delta > 0 { context.save(chapterID, progress: 1, pages: pageCount(chapterID)) }
         Haptics.light()
         chapterID = next.id
+    }
+
+    /// Apple Pencil: start or stop auto-scroll, at the last speed used.
+    private func toggleAutoScroll() {
+        if model.autoScrollSpeed(for: key) <= 0 {
+            model.updateRecord(key) { $0.settings.autoScrollSpeed = 90 }
+            autoScrollPaused = false
+        } else {
+            autoScrollPaused.toggle()
+        }
+        UIAccessibility.post(notification: .announcement, argument: isAutoScrolling ? "Auto-scroll on" : "Auto-scroll paused")
     }
 
     private var topBar: some View {
@@ -861,6 +1050,13 @@ struct VerticalReaderScreen: View {
                     Text("Fast").tag(160.0)
                 }
                 ReadingModePicker(key: key)
+                Button { pageActionsRequest += 1 } label: { Label("Options for this page", systemImage: "photo") }
+                Toggle(isOn: Binding(
+                    get: { context.record?.settings.cropBorders ?? model.settings.cropBorders },
+                    set: { on in model.changeRecord(key) { $0.settings.cropBorders = on } }
+                )) {
+                    Label("Trim side margins", systemImage: "crop")
+                }
                 Button { showingTint = true } label: { Label("Dim and warmth", systemImage: "moon") }
             } label: {
                 Image(systemName: speed > 0 ? "play.circle.fill" : "slider.horizontal.3").frame(width: 44, height: 44)
@@ -882,6 +1078,7 @@ struct VerticalReaderScreen: View {
             .foregroundStyle(.secondary)
             Slider(value: Binding(get: { progress }, set: { progress = $0; seek = $0 }), in: 0...1)
                 .accessibilityLabel("Position in chapter")
+            ReaderQuickActions(key: key, chapterID: chapterID, showingChapters: $showingChapters)
             ChapterStepper(index: context.index(of: chapterID), count: context.chapters.count) { go($0) }
         }
         .padding(.horizontal, 16)
@@ -914,12 +1111,39 @@ struct ReadingModeMenu: View {
     @Environment(AppModel.self) private var model
     let key: WorkKey
     @Binding var showingTint: Bool
+    @Binding var autoTurning: Bool
+    var pageOptions: (() -> Void)?
 
     var body: some View {
+        @Bindable var model = model
         let settings = model.record(key)?.settings
         let spread = settings?.twoPageSpread ?? true
         Menu {
+            if let pageOptions {
+                Button(action: pageOptions) { Label("Page options", systemImage: "photo") }
+            }
             ReadingModePicker(key: key)
+            Picker(selection: Binding(
+                get: { autoTurning ? model.settings.autoTurnSeconds : 0 },
+                set: { seconds in
+                    if seconds > 0 { model.settings.autoTurnSeconds = seconds }
+                    autoTurning = seconds > 0
+                }
+            )) {
+                Text("Off").tag(0.0)
+                ForEach([5.0, 10, 15, 20, 30, 60], id: \.self) { seconds in
+                    Text("Every \(Int(seconds)) seconds").tag(seconds)
+                }
+            } label: {
+                Label("Turn pages automatically", systemImage: "timer")
+            }
+            .pickerStyle(.menu)
+            Toggle(isOn: Binding(
+                get: { settings?.cropBorders ?? model.settings.cropBorders },
+                set: { on in model.changeRecord(key) { $0.settings.cropBorders = on } }
+            )) {
+                Label("Trim page margins", systemImage: "crop")
+            }
             Section("When the screen is turned sideways") {
                 Toggle(isOn: Binding(
                     get: { spread },

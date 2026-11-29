@@ -28,6 +28,10 @@ struct TextWebView: UIViewRepresentable {
     var onHighlightTap: (UUID) -> Void = { _ in }
     var onParagraphs: ([String]) -> Void = { _ in }
     var onNext: () -> Void
+    /// Points a second to scroll by itself; 0 is off.
+    var autoScrollSpeed: Double = 0
+    /// Reads the chapter aloud when started.
+    var readAloud: ReadAloud?
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -58,6 +62,8 @@ struct TextWebView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        coordinator.attach(readAloud, to: view)
+        coordinator.setAutoScroll(autoScrollSpeed, view: view)
         if coordinator.loadedHTML != html {
             // Keep the reader's place when only the style changes.
             let keep = coordinator.loadedHTML == nil || coordinator.loadedChapterHTML != chapterKey ? restoreProgress : coordinator.lastProgress
@@ -90,6 +96,7 @@ struct TextWebView: UIViewRepresentable {
             view.configuration.userContentController.removeScriptMessageHandler(forName: name)
         }
         coordinator.stopObserving()
+        coordinator.setAutoScroll(0, view: view)
     }
 
     private static let handlers = ["progress", "glossary", "tap", "highlight"]
@@ -117,6 +124,74 @@ struct TextWebView: UIViewRepresentable {
         var sentParagraphs = false
         private var offsetObservation: NSKeyValueObservation?
         private var advanceArmed = true
+        private var autoScroll: Double = 0
+        private var displayLink: CADisplayLink?
+        private var lastTick: CFTimeInterval = 0
+        private var endReachedAt: CFTimeInterval?
+        private weak var scrollingView: WKWebView?
+        private weak var readAloud: ReadAloud?
+
+        /// Hands the read-aloud controller the page's text and its marker.
+        func attach(_ controller: ReadAloud?, to view: WKWebView) {
+            guard controller !== readAloud else { return }
+            readAloud = controller
+            guard let controller else { return }
+            controller.fetchBlocks = { [weak view] done in
+                view?.evaluateJavaScript("JSON.stringify([window.__shelfBlockTexts(), window.__shelfVisibleBlock()]);") { result, _ in
+                    guard let json = result as? String, let data = json.data(using: .utf8),
+                          let pair = try? JSONSerialization.jsonObject(with: data) as? [Any],
+                          pair.count == 2, let textJSON = pair[0] as? String,
+                          let list = try? JSONDecoder().decode([String].self, from: Data(textJSON.utf8)) else { return }
+                    let visible = (pair[1] as? NSNumber)?.intValue ?? 0
+                    Task { @MainActor in done(list, visible) }
+                }
+            }
+            controller.mark = { [weak view] index in
+                // Only follow along when the person isn't scrolling around themselves.
+                let follow = !(view?.scrollView.isDragging ?? false)
+                view?.evaluateJavaScript("window.__shelfSpeaking(\(index), \(follow));")
+            }
+        }
+
+        /// Scrolls the page by itself, pausing while a finger is on it. At the end of the
+        /// chapter it waits a moment, then goes on if the reader is set to.
+        func setAutoScroll(_ speed: Double, view: WKWebView) {
+            autoScroll = speed
+            scrollingView = view
+            if speed > 0, displayLink == nil {
+                let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+                link.add(to: .main, forMode: .common)
+                displayLink = link
+                lastTick = 0
+                endReachedAt = nil
+            } else if speed <= 0, let link = displayLink {
+                link.invalidate()
+                displayLink = nil
+            }
+        }
+
+        @objc private func tick(_ link: CADisplayLink) {
+            defer { lastTick = link.timestamp }
+            guard lastTick > 0, let scrollView = scrollingView?.scrollView, loaded,
+                  !scrollView.isDragging, !scrollView.isDecelerating else { return }
+            let maxY = scrollView.contentSize.height - scrollView.bounds.height
+            guard maxY > 0 else { return }
+            if scrollView.contentOffset.y >= maxY - 0.5 {
+                let now = link.timestamp
+                if let reached = endReachedAt {
+                    if now - reached > 1.5, parent?.pullToAdvance == true {
+                        endReachedAt = nil
+                        parent?.onNext()
+                    }
+                } else {
+                    endReachedAt = now
+                }
+                return
+            }
+            endReachedAt = nil
+            let dt = link.timestamp - lastTick
+            scrollView.contentOffset.y = min(maxY, scrollView.contentOffset.y + CGFloat(autoScroll * dt))
+        }
 
         func observe(_ view: WKWebView) {
             // Pulling up past the end of the chapter opens the next one.
@@ -230,6 +305,11 @@ struct TextWebView: UIViewRepresentable {
             let p = pendingRestore
             pendingRestore = 0
             if p > 0 { scroll(webView, to: p) }
+            // Reading aloud ran into this chapter: carry on from its top.
+            if let readAloud, readAloud.continueOnLoad {
+                readAloud.continueOnLoad = false
+                readAloud.start(rate: AppModel.shared.settings.speechRate, voiceID: AppModel.shared.settings.speechVoice, fromTop: true)
+            }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

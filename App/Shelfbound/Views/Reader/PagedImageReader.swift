@@ -56,6 +56,8 @@ struct PagedImageReader: UIViewControllerRepresentable {
     /// In a spread, the first page stands alone, as a cover does.
     var coverAlone = true
     var options = PagedReaderOptions()
+    /// Pages to show on their own in two-page spreads, for this chapter.
+    var singlePages: Set<Int> = []
     let endTitle: String
     let nextTitle: String?
     @Binding var page: Int
@@ -76,6 +78,7 @@ struct PagedImageReader: UIViewControllerRepresentable {
         controller.panelByPanel = panelByPanel
         controller.setSpread(allowed: spread, coverAlone: coverAlone)
         controller.load(chapterID: chapterID, pages: pages, start: startPage, rightToLeft: rightToLeft, endTitle: endTitle, nextTitle: nextTitle)
+        controller.setSingles(singlePages)
         return controller
     }
 
@@ -85,7 +88,9 @@ struct PagedImageReader: UIViewControllerRepresentable {
         if controller.chapterID != chapterID {
             controller.setSpread(allowed: spread, coverAlone: coverAlone)
             controller.load(chapterID: chapterID, pages: pages, start: startPage, rightToLeft: rightToLeft, endTitle: endTitle, nextTitle: nextTitle)
+            controller.setSingles(singlePages)
         } else {
+            controller.setSingles(singlePages)
             controller.setRightToLeft(rightToLeft)
             controller.setPanelByPanel(panelByPanel)
             controller.setSpread(allowed: spread, coverAlone: coverAlone)
@@ -284,9 +289,10 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
         }
     }
 
-    /// Shows a page by itself in spreads, or pairs it again.
-    func toggleSingle(_ index: Int) {
-        if singles.contains(index) { singles.remove(index) } else { singles.insert(index) }
+    /// The pages shown by themselves in spreads.
+    func setSingles(_ value: Set<Int>) {
+        guard value != singles else { return }
+        singles = value
         rebuildScreens()
     }
 
