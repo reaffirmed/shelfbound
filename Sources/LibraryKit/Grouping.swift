@@ -39,7 +39,7 @@ public enum LibraryGrouping: String, Codable, Sendable, CaseIterable, Identifiab
 }
 
 public enum LibrarySort: String, Codable, Sendable, CaseIterable, Identifiable {
-    case recent, updated, title, added
+    case recent, updated, title, added, latestChapter, lastFound, unreadCount, author
     public var id: String { rawValue }
 
     public var label: String {
@@ -48,6 +48,10 @@ public enum LibrarySort: String, Codable, Sendable, CaseIterable, Identifiable {
         case .updated: "New chapters first"
         case .title: "Title"
         case .added: "Date added"
+        case .latestChapter: "Latest chapter"
+        case .lastFound: "Last update found"
+        case .unreadCount: "Most unread"
+        case .author: "Author"
         }
     }
 }
@@ -112,18 +116,55 @@ public enum LibraryLayout {
     public static func sorted(_ records: [WorkRecord], by sort: LibrarySort) -> [WorkRecord] {
         switch sort {
         case .recent:
-            records.sorted { ($0.lastReadAt ?? $0.addedAt ?? .distantPast) > ($1.lastReadAt ?? $1.addedAt ?? .distantPast) }
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                let x: Date = a.lastReadAt ?? a.addedAt ?? .distantPast
+                let y: Date = b.lastReadAt ?? b.addedAt ?? .distantPast
+                return x > y
+            }
         case .updated:
-            records.sorted {
-                $0.unreadNewCount != $1.unreadNewCount
-                    ? $0.unreadNewCount > $1.unreadNewCount
-                    : ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast)
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                if a.unreadNewCount != b.unreadNewCount { return a.unreadNewCount > b.unreadNewCount }
+                return (a.lastReadAt ?? .distantPast) > (b.lastReadAt ?? .distantPast)
             }
         case .title:
-            records.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            return records.sorted(by: titleOrder)
         case .added:
-            records.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                (a.addedAt ?? .distantPast) > (b.addedAt ?? .distantPast)
+            }
+        case .latestChapter:
+            // Worked out once per record, since it scans the chapter list.
+            let dates: [String: Date] = Dictionary(records.map { ($0.id, $0.latestChapterDate ?? .distantPast) }, uniquingKeysWith: { a, _ in a })
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                let x = dates[a.id] ?? .distantPast, y = dates[b.id] ?? .distantPast
+                return x != y ? x > y : titleOrder(a, b)
+            }
+        case .lastFound:
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                let x: Date = a.lastNewChapterAt ?? .distantPast
+                let y: Date = b.lastNewChapterAt ?? .distantPast
+                if x != y { return x > y }
+                return (a.lastReadAt ?? .distantPast) > (b.lastReadAt ?? .distantPast)
+            }
+        case .unreadCount:
+            let counts: [String: Int] = Dictionary(records.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                let x = counts[a.id] ?? 0, y = counts[b.id] ?? 0
+                return x != y ? x > y : titleOrder(a, b)
+            }
+        case .author:
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                // Works without an author go last.
+                let x: String = a.authors.first ?? "\u{10FFFF}"
+                let y: String = b.authors.first ?? "\u{10FFFF}"
+                let order = x.localizedCaseInsensitiveCompare(y)
+                return order != .orderedSame ? order == .orderedAscending : titleOrder(a, b)
+            }
         }
+    }
+
+    static func titleOrder(_ a: WorkRecord, _ b: WorkRecord) -> Bool {
+        a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
     }
 
     /// "2 fics, 1 manga"
@@ -158,6 +199,21 @@ public enum ChapterOrder {
     /// Sorts by chapter number when every chapter has one (sources list them either way),
     /// and keeps one chapter per number when several translation groups posted it.
     public static func readingOrder(_ chapters: [Chapter], preferredGroup: String?) -> [Chapter] {
+        readingOrder(chapters, priority: preferredGroup.map { [$0] } ?? [])
+    }
+
+    /// Chapters in reading order.
+    ///
+    /// - `priority`: groups in the order the person prefers them. When several groups
+    ///   posted the same chapter number, the copy from the group listed first wins, then
+    ///   the one the source listed first.
+    /// - `hidden`: groups to leave out. A chapter is never dropped when every copy of it
+    ///   is from a hidden group and nothing else covers that number, so hiding a group
+    ///   can't leave gaps; and hiding every group is ignored.
+    /// - `allGroups`: keeps every copy instead of one per number.
+    public static func readingOrder(
+        _ chapters: [Chapter], priority: [String], hidden: Set<String> = [], allGroups: Bool = false
+    ) -> [Chapter] {
         var list = chapters
         if !list.isEmpty, list.allSatisfy({ $0.number != nil }) {
             list = list.enumerated().sorted { a, b in
@@ -165,6 +221,25 @@ public enum ChapterOrder {
             }.map(\.element)
         }
         guard list.contains(where: { $0.group != nil }) else { return list }
+
+        func isHidden(_ chapter: Chapter) -> Bool { chapter.group.map(hidden.contains) ?? false }
+        if !hidden.isEmpty {
+            let visible = list.filter { !isHidden($0) }
+            if visible.isEmpty {
+                // Every chapter is from a hidden group: hiding them all would leave nothing.
+            } else {
+                let coveredNumbers = Set(visible.compactMap(\.number))
+                list = list.filter { !isHidden($0) || ($0.number.map { !coveredNumbers.contains($0) } ?? false) }
+            }
+        }
+        if allGroups { return list }
+
+        var rank: [String: Int] = [:]
+        for (i, group) in priority.enumerated() where rank[group] == nil { rank[group] = i }
+        func score(_ chapter: Chapter) -> Int {
+            if isHidden(chapter) { return Int.max }
+            return chapter.group.flatMap { rank[$0] } ?? priority.count
+        }
         var seen: [Double: Int] = [:]
         var out: [Chapter] = []
         for chapter in list {
@@ -173,9 +248,7 @@ public enum ChapterOrder {
                 continue
             }
             if let existing = seen[number] {
-                if let preferredGroup, chapter.group == preferredGroup, out[existing].group != preferredGroup {
-                    out[existing] = chapter
-                }
+                if score(chapter) < score(out[existing]) { out[existing] = chapter }
             } else {
                 seen[number] = out.count
                 out.append(chapter)
@@ -186,8 +259,13 @@ public enum ChapterOrder {
 
     /// Groups that posted chapters of this work, most chapters first.
     public static func groups(_ chapters: [Chapter]) -> [String] {
+        groupCounts(chapters).map(\.group)
+    }
+
+    /// Each group and how many chapters it posted, most first.
+    public static func groupCounts(_ chapters: [Chapter]) -> [(group: String, count: Int)] {
         var counts: [String: Int] = [:]
         for c in chapters { if let g = c.group { counts[g, default: 0] += 1 } }
-        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map { ($0.key, $0.value) }
     }
 }

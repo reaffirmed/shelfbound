@@ -5,6 +5,13 @@ import UIKit
 import UserNotifications
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// The reader's orientation lock (Settings > Reader). Everything else turns freely.
+    @MainActor static var orientationLock: UIInterfaceOrientationMask = .all
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        MainActor.assumeIsolated { Self.orientationLock }
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         BackgroundWork.register()
         UNUserNotificationCenter.current().delegate = self
@@ -62,10 +69,21 @@ struct ShelfboundApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                // Away longer than the lock's delay: ask again.
+                if model.settings.appLock, let away = model.backgroundedAt,
+                   Date().timeIntervalSince(away) >= TimeInterval(model.settings.lockDelay.rawValue) {
+                    model.isLocked = true
+                }
+                model.backgroundedAt = nil
                 model.checkOnOpenIfDue()
+                model.backUpIfDue()
+                model.syncNow()
                 Task { await model.downloadManager.start() }
             case .background:
-                model.saveNow()
+                model.backgroundedAt = Date()
+                if model.settings.appLock, model.settings.lockDelay == .immediately { model.isLocked = true }
+                model.saveNow(wait: true)
+                model.syncNow()
                 BackgroundWork.scheduleRefresh(interval: model.settings.updateInterval)
                 if !model.downloads.jobs.isEmpty { BackgroundWork.scheduleCatchUp() }
             default:
@@ -75,7 +93,20 @@ struct ShelfboundApp: App {
     }
 }
 
-/// The tabs, in the order they show: Discover, Search, Library, History, Settings.
+/// Keeps the reader turned the way Settings > Reader asks, and lets the rest of the app turn.
+@MainActor
+enum OrientationLock {
+    static func set(_ mask: UIInterfaceOrientationMask) {
+        guard AppDelegate.orientationLock != mask else { return }
+        AppDelegate.orientationLock = mask
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows { window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+            if mask != .all { scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in } }
+        }
+    }
+}
+
+/// The tabs, in the order they show by default: Discover, Search, Library, History, Settings.
 enum AppTab: Hashable, CaseIterable {
     case discover, search, library, history, settings
 
@@ -106,11 +137,36 @@ enum AppTab: Hashable, CaseIterable {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    /// Sidebar items opened so far. They stay alive when another is picked, so each keeps
+    /// its place and its pushed screens, as tabs do.
+    @State private var opened: Set<AppTab> = []
 
     var body: some View {
         @Bindable var model = model
         Group {
             if sizeClass == .regular { sidebar } else { tabs }
+        }
+        .onAppear {
+            AppearanceController.apply(model.settings)
+            keepSelectionVisible()
+            updateCover(scenePhase)
+        }
+        .onChange(of: model.selectedTab) { _, tab in model.tabChanged(tab) }
+        .onChange(of: model.settings.visibleTabs) { _, _ in keepSelectionVisible() }
+        .onChange(of: scenePhase) { _, phase in updateCover(phase) }
+        .onChange(of: model.isLocked) { _, _ in updateCover(scenePhase) }
+        .onChange(of: model.settings.hideInSwitcher) { _, _ in updateCover(scenePhase) }
+        .sheet(item: $model.pendingScreen) { screen in
+            NavigationStack { AppScreenView(screen: screen) }
+        }
+        .sheet(item: $model.pendingBrowse) { link in
+            InAppBrowser(link: link)
+        }
+        .sheet(isPresented: Binding(get: { model.pendingImportFile != nil }, set: { if !$0 { model.pendingImportFile = nil } })) {
+            if let file = model.pendingImportFile {
+                NavigationStack { BackupFileImportView(file: file) }
+            }
         }
         .alert("Something went wrong", isPresented: $model.showingError, presenting: model.lastError) { _ in
             Button("OK", role: .cancel) {}
@@ -131,10 +187,22 @@ struct RootView: View {
 
     private var badge: Int { model.settings.badgeNewChapters ? model.library.newChapterCount : 0 }
 
+    /// A hidden tab can't stay selected (it may have been the start tab, or a link's).
+    private func keepSelectionVisible() {
+        let visible = model.settings.visibleTabs
+        if !visible.contains(model.selectedTab), let first = visible.first { model.selectedTab = first }
+    }
+
+    /// The lock screen and the app switcher cover sit in a window above everything,
+    /// sheets and the reader included.
+    private func updateCover(_ phase: ScenePhase) {
+        SecurityOverlay.update(locked: model.isLocked, cover: model.settings.hideInSwitcher && phase != .active, model: model)
+    }
+
     private var tabs: some View {
         @Bindable var model = model
         return TabView(selection: $model.selectedTab) {
-            ForEach(AppTab.allCases, id: \.self) { tab in
+            ForEach(model.settings.visibleTabs, id: \.self) { tab in
                 screen(for: tab)
                     .tabItem { Label(tab.title, systemImage: tab.systemImage) }
                     .tag(tab)
@@ -158,14 +226,24 @@ struct RootView: View {
     private var sidebar: some View {
         NavigationSplitView {
             List(selection: Binding<AppTab?>(get: { model.selectedTab }, set: { if let tab = $0 { model.selectedTab = tab } })) {
-                ForEach(AppTab.allCases, id: \.self) { tab in
+                ForEach(model.settings.visibleTabs, id: \.self) { tab in
                     Label(tab.title, systemImage: tab.systemImage).badge(tab == .library ? badge : 0).tag(tab)
                 }
             }
             .navigationTitle("Shelfbound")
             .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 280)
         } detail: {
-            screen(for: model.selectedTab)
+            ZStack {
+                ForEach(model.settings.visibleTabs.filter { opened.contains($0) || $0 == model.selectedTab }, id: \.self) { tab in
+                    let showing = tab == model.selectedTab
+                    screen(for: tab)
+                        .opacity(showing ? 1 : 0)
+                        .allowsHitTesting(showing)
+                        .accessibilityHidden(!showing)
+                }
+            }
+            .onAppear { opened.insert(model.selectedTab) }
+            .onChange(of: model.selectedTab) { _, tab in opened.insert(tab) }
         }
     }
 }
@@ -179,11 +257,11 @@ struct ShelfboundCommands: Commands {
             Button("Check for New Chapters") { Task { await model.checkForUpdates() } }
                 .keyboardShortcut("r")
             Divider()
-            Button("Discover") { model.selectedTab = .discover }.keyboardShortcut("1")
-            Button("Search") { model.selectedTab = .search }.keyboardShortcut("2")
-            Button("Library") { model.selectedTab = .library }.keyboardShortcut("3")
-            Button("History") { model.selectedTab = .history }.keyboardShortcut("4")
-            Button("Settings") { model.selectedTab = .settings }.keyboardShortcut("5")
+            // Numbered in the order the tabs show.
+            ForEach(Array(model.settings.visibleTabs.prefix(9).enumerated()), id: \.element) { index, tab in
+                Button(tab.title) { model.selectedTab = tab }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+            }
         }
     }
 }

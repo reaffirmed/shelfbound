@@ -13,7 +13,7 @@ export function isChallenge(status, headers, body) {
   if (![403, 503, 429].includes(status)) return false;
   if (!(headers.server || "").toLowerCase().includes("cloudflare") && !headers["cf-ray"]) return false;
   const head = String(body).slice(0, 20000).toLowerCase();
-  return ["/cdn-cgi/challenge-platform/", "cf-chl-", "<title>just a moment", "cf_chl_opt", "cf-turnstile"].some((s) => head.includes(s));
+  return ["/cdn-cgi/challenge-platform/h/", "cf-chl-", "<title>just a moment", "cf_chl_opt", "cf-turnstile"].some((s) => head.includes(s));
 }
 
 export class BrowserVerificationNeeded extends Error {
@@ -30,14 +30,29 @@ export class BrowserVerificationNeeded extends Error {
 // host.filterTypes, or a shorter list to act like another older app.
 export const FILTER_TYPES = Object.freeze(["select", "multi", "toggle", "text", "range", "tags", "date"]);
 
+/** A server address as the app hands it to a source: with a scheme, no trailing slash. */
+export function normalizedAddress(address) {
+  let trimmed = String(address).trim();
+  if (!trimmed.includes("://")) trimmed = "https://" + trimmed;
+  return trimmed.replace(/\/+$/, "");
+}
+
 export async function loadSource(sourceDir, { settings = {}, fetchImpl = globalThis.fetch, log = console.error, throttle, filterTypes = FILTER_TYPES } = {}) {
   const manifest = JSON.parse(await readFile(path.join(sourceDir, "manifest.json"), "utf8"));
   const script = await readFile(path.join(sourceDir, "main.js"), "utf8");
+  // Like the app: a server source gets its address normalized and may reach that host.
+  settings = { ...settings };
+  const domains = [...manifest.domains];
+  const addressField = (manifest.server?.fields ?? []).find((f) => f.type === "url");
+  if (addressField && settings[addressField.id]) {
+    settings[addressField.id] = normalizedAddress(settings[addressField.id]);
+    try { domains.push(new URL(settings[addressField.id]).hostname.toLowerCase()); } catch { /* not an address */ }
+  }
   const allowed = (url) => {
     const u = new URL(url);
     if (!["https:", "http:"].includes(u.protocol)) return false;
     const host = u.hostname.toLowerCase();
-    return manifest.domains.some((d) => (d.startsWith("*.") ? host === d.slice(2) || host.endsWith("." + d.slice(2)) : host === d));
+    return domains.some((d) => (d.startsWith("*.") ? host === d.slice(2) || host.endsWith("." + d.slice(2)) : host === d));
   };
 
   // Like the app: one request a second per source unless the manifest asks for more.
@@ -114,6 +129,9 @@ export async function loadSource(sourceDir, { settings = {}, fetchImpl = globalT
   }
   if (caps.includes("listings") && (typeof source.getListings !== "function" || typeof source.getListing !== "function")) {
     throw new Error("The listings capability needs source.getListings and source.getListing");
+  }
+  if (caps.includes("progress") && typeof source.setReadProgress !== "function") {
+    throw new Error("The progress capability needs source.setReadProgress");
   }
   // Round-trip through JSON so results look exactly like what the app receives.
   const call = async (fn, ...args) => {

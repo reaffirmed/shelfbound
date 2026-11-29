@@ -13,7 +13,10 @@ const usage = `shelf-repo <command>
   run <sourceDir> <fn> [args...]   Call a source function and print the JSON result
                                    e.g. run sources/gutenberg search "pride" 1
                                    Arguments that look like JSON are parsed, so filters work:
-                                   run sources/ao3 search "tea" 1 '{"sort":["kudos"]}'`;
+                                   run sources/ao3 search "tea" 1 '{"sort":["kudos"]}'
+                                   --set key=value before the source passes a setting, such
+                                   as a server source's fields:
+                                   run --set url=http://nas:25600 --set apiKey=… sources/komga search "" 1`;
 
 const [cmd, ...args] = process.argv.slice(2);
 
@@ -31,9 +34,16 @@ try {
     const index = await buildRepo(repoDir, { privatePem });
     console.log(`Built ${index.sources.length} source(s) into ${path.join(repoDir, "dist")}`);
   } else if (cmd === "run") {
+    const settings = {};
+    while (args[0] === "--set") {
+      const [key, ...rest] = String(args[1] ?? "").split("=");
+      if (!key || rest.length === 0) throw new Error("--set needs key=value");
+      settings[key] = rest.join("=");
+      args.splice(0, 2);
+    }
     const [sourceDir, fn, ...fnArgs] = args;
     if (!sourceDir || !fn) throw new Error(usage);
-    const { call } = await loadSource(sourceDir);
+    const { call } = await loadSource(sourceDir, { settings });
     const parsed = fnArgs.map((a) => {
       if (/^-?\d+$/.test(a)) return Number(a);
       if (/^[[{]/.test(a)) { try { return JSON.parse(a); } catch { /* plain text */ } }

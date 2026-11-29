@@ -47,3 +47,12 @@ test("runner reports bot checks instead of handing the page to the source", asyn
   const { call } = await loadSource(path.join(template, "sources/gutenberg"), { fetchImpl: challenge });
   await assert.rejects(call("search", "x", 1), (e) => e instanceof BrowserVerificationNeeded || /bot check/.test(e.message));
 });
+
+test("server sources need an address field and may list no domains", () => {
+  const base = { id: "org.example.komga", name: "Komga", version: "1.0.0", kind: "images", contentRating: "safe", languages: ["en"], domains: [], capabilities: ["server", "progress"] };
+  const good = { ...base, server: { fields: [{ id: "url", label: "Address", type: "url" }, { id: "apiKey", label: "API key", type: "secret" }], imageHeaders: { "X-API-Key": "{apiKey}" } } };
+  assert.deepEqual(validateManifest(good, "m"), []);
+  assert.equal(validateManifest({ ...base, server: { fields: [{ id: "apiKey", label: "Key", type: "secret" }] } }, "m").length, 1);
+  assert.equal(validateManifest({ ...good, server: { ...good.server, imageHeaders: { "X-API-Key": "{nope}" } } }, "m").length, 1);
+  assert.equal(validateManifest({ ...base, capabilities: [], server: good.server }, "m").length, 1);
+});

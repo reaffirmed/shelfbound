@@ -16,6 +16,10 @@ public struct ImportedWork: Sendable, Hashable, Identifiable {
     public var addedAt: Date?
     public var lastReadAt: Date?
     public var categories: [String]
+    /// The person's note on the work, from apps that keep one.
+    public var note: String?
+    /// Tracking-site entries the other app had linked.
+    public var trackers: [TrackerLink] = []
 
     public init(
         id: String, title: String, authors: [String] = [], sourceName: String? = nil, url: URL? = nil,
@@ -37,7 +41,10 @@ public struct ImportedWork: Sendable, Hashable, Identifiable {
 
 public struct ImportBatch: Sendable, Hashable {
     public enum Origin: String, Sendable, Hashable {
-        case paperback = "Paperback", aidoku = "Aidoku", links = "Links"
+        case paperback = "Paperback", aidoku = "Aidoku", tachiyomi = "Tachiyomi or Mihon", links = "Links"
+
+        /// Apps that read manga and webtoons, whose works are best found on image sources.
+        public var isImageApp: Bool { self != .links }
     }
 
     public var origin: Origin
@@ -50,7 +57,7 @@ public enum ImportError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .unrecognised: "That file isn't a Paperback or Aidoku backup that Shelfbound can read."
+        case .unrecognised: "That file isn't a Paperback, Aidoku, Tachiyomi or Mihon backup that Shelfbound can read."
         case .empty: "There's nothing to import in that file."
         }
     }
@@ -61,6 +68,10 @@ public enum LibraryImporter {
     /// backup zip (name → contents).
     public static func parse(files: [String: Data]) throws -> ImportBatch {
         if let batch = try? PaperbackBackup.parse(files), !batch.works.isEmpty { return batch }
+        // Tachiyomi and Mihon backups arrive here already unzipped from gzip.
+        for (name, data) in files where name.lowercased().hasSuffix(".tachibk") || name.lowercased().hasSuffix(".proto") {
+            if let batch = try? TachiyomiBackup.parse(data), !batch.works.isEmpty { return batch }
+        }
         for data in files.values {
             if let batch = try? AidokuBackup.parse(data), !batch.works.isEmpty { return batch }
         }

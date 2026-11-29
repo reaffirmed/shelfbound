@@ -2,7 +2,7 @@
 
 An iPhone reader for fanfic, manga and manhwa. Content comes from community-run **repos** of sandboxed **sources**. The app ships with no sources and no default repo.
 
-What works: the source system and signed repos, a library grouped by fandom with continue reading and new-chapter badges, work pages, the text reader (themes, glossary, pull for the next chapter), the paged manga reader (right to left or left to right), the vertical manhwa reader, offline downloads, and background update checks with notifications.
+What works: the source system and signed repos, a library grouped by fandom with continue reading, shelves, filters and new-chapter badges, work pages, the text reader (themes, glossary, pull for the next chapter, auto-scroll, read aloud), the paged manga reader (right to left or left to right), the vertical manhwa reader, offline downloads, background update checks with notifications, trackers, reading insights, app lock, automatic backups and sync between devices, and Komga and Kavita servers.
 
 ## What's here
 
@@ -72,10 +72,11 @@ The `ShelfboundWidgets` extension has Continue reading and New chapters widgets 
 
 ## Your own files
 
-Library › the import button (or Settings › Import books and comics) adds EPUB, PDF and CBZ files from Files or iCloud Drive, and "Open in Shelfbound" works from Files, Mail and other apps. Files are copied into the app, so the original can go.
+Library › the import button (or Settings › Import books and comics) adds EPUB, PDF, CBZ and CBR files from Files or iCloud Drive, and "Open in Shelfbound" works from Files, Mail and other apps. Files are copied into the app, so the original can go.
 
 - **EPUB:** chapters follow the book's table of contents; files it doesn't name join the chapter before them. Images are kept. Picture-only EPUBs (most manga EPUBs) open in the image readers instead, right to left when the book says so.
 - **CBZ:** each folder in the archive is a chapter. ComicInfo.xml gives the title, series, writers and manga direction; long strips open in the vertical reader.
+- **CBR:** read the same way. Many .cbr files are zips and open as CBZ. RAR archives open when their pages are stored uncompressed, as most comic archives are; compressed, encrypted or split RARs say so instead (convert those to CBZ).
 - **PDF:** pages are drawn once at import and read in the paged reader, split into chapters by the PDF's bookmarks.
 
 DRM-protected books can't be opened. Imported works sit under "Your files" and are deleted from the work's menu (the backup file keeps their reading place, not the files).
@@ -86,7 +87,7 @@ The `Shelfbound App Store` scheme builds the App Store version (configuration `A
 
 ## Importing from other apps
 
-Settings › Import library reads a Paperback backup (`.pas4`, a zip), an Aidoku backup (`.aib`), or a list of links such as AO3 bookmarks. Each work is found on an installed source, by its link when a source has `idFromURL`, otherwise by searching its title, and read chapters carry over by chapter number. The backup readers were written from the apps' formats without a real backup to test against, so try one and report what doesn't come through.
+Settings › Import library reads a Paperback backup (`.pas4`, a zip), an Aidoku backup (`.aib`), a Tachiyomi or Mihon backup (`.tachibk` or `.proto.gz`, including categories, notes and trackers), or a list of links such as AO3 bookmarks. Settings › Automatic backups and sync › Export for Tachiyomi or Mihon writes a `.tachibk` the other way. Each work is found on an installed source, by its link when a source has `idFromURL`, otherwise by searching its title, and read chapters carry over by chapter number. The backup readers were written from the apps' formats without a real backup to test against, so try one and report what doesn't come through.
 
 The app uses [ZIPFoundation](https://github.com/weichsel/ZIPFoundation) (MIT) to open Paperback backups.
 
@@ -103,6 +104,36 @@ Chapters you read while signed in count in your AO3 history, since AO3 records v
 ## Backup and restore
 
 Settings › Back up library saves one JSON file with the library, reading places, highlights, glossaries, per-work settings, app settings, and the repos and sources you had. Settings › Restore from backup merges it back: works in the backup replace the same works here, repos are added again and sources are reinstalled from them. Sign-ins aren't in the backup, so sign in again afterwards. Sideloaded apps can expire, so keep a recent backup in Files or iCloud Drive.
+
+## Reading
+
+- **Webtoon reader:** tap areas (sides, L shape, Kindle-style, edges or off, and inverted), side padding for portrait and landscape, press and hold to scroll (one finger down, two up; slide to change speed), auto-scroll at a set speed, trimmed side margins, mouse wheel and trackpad speed, and Apple Pencil double-tap to turn the page.
+- **Paged reader:** tap areas, page curl or slide, two pages side by side in landscape with the order swapped, a gap or a page kept on its own, trimmed margins, and auto page turns every few seconds with a timer that stops them.
+- **Every reader:** a reader background colour, orientation lock, status bar on or off, quick action buttons in the toolbar, and a broken page's **Try again** or **Open in web view**. Touch and hold a page (or use **Options for this page**) to save it to Photos, share or copy it, copy its text with Live Text, or make it the cover.
+- **Text reader:** auto-scroll with a speed control and **Read aloud**, which follows along and carries on into the next chapter.
+- **Incognito:** reading isn't saved to history, insights, trackers or the server while it's on.
+
+Settings › Reader holds the defaults; the reader's menu changes them for one work.
+
+## Library and new chapters
+
+Filters (unread, started, finished, downloaded, tracked, by source and by tracker) can each require something or leave it out. Each shelf can keep its own sort and be left out of update checks, and a shelf's menu checks just that shelf for new chapters. **New chapters** lists every new chapter by the day it was found; select several to mark read or download. **Pick something to read** opens a work at random, favouring ones with chapters left. Select works to move them to another source together. Work pages add chapter selection (select all, invert, fill a range), chapter search, a group filter with priorities, a note, a custom cover and the full-size cover.
+
+## Self-hosted servers
+
+The [extra repo](https://github.com/reaffirmed/shelfbound-sources-extra) has Komga and Kavita sources. Install one, open it, and enter the server's address (a local address works) and API key under **Server settings**. Reading progress goes both ways: chapters read on the server show as read here, a part-read one is where **Continue** picks up, and pages read here go back to the server as you read. The key stays in the Keychain, and covers get it only when the app loads them.
+
+## Privacy and look
+
+Settings › Privacy has Face ID app lock (after a delay you choose, with backoff after failed tries), hiding the app's contents in the app switcher, incognito, and turning off sharing. Settings › Appearance has light, dark or pure black, alternate app icons, the date format, and the tabs: their order, which show, labels and the tab the app opens on.
+
+## Trackers, insights and sync
+
+Settings › Tracking signs in to AniList, MyAnimeList and MangaUpdates; works then track as you read, or link many at once. **Reading insights** shows time read, chapters and streaks by day. Settings › Automatic backups and sync saves a backup on a schedule into a folder you pick (iCloud Drive works), and syncs the library between your devices through a shared folder: each device writes its own file there and merges the others'.
+
+## Links into the app
+
+`shelfbound://read?source=…&work=…&chapter=…`, `open?source=…&work=…`, `search?q=…&source=…`, `updates`, `downloads`, `insights`, `browse?url=…` (the in-app browser), `add-repo?url=…`, and `library`, `discover`, `search`, `history` or `settings` for a tab.
 
 ## Highlights and notes
 

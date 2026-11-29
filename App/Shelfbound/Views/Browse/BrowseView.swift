@@ -26,13 +26,23 @@ struct BrowseView: View {
     /// The first lists from each source that has them, for the Discover rows.
     @State private var discover: [DiscoverItem] = []
     @State private var discoverToken = 0
+    /// Sources still being asked for their lists, so Discover shows rows on the way.
+    @State private var discoverLoading = false
+    @State private var renaming: SavedSearch?
+    @State private var renameText = ""
+    @State private var updatingAll = false
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
                 switch mode {
                 case .search:
-                    if !results.isEmpty || searching { searchResults } else { sources }
+                    if !results.isEmpty || searching {
+                        searchResults
+                    } else {
+                        savedSearches
+                        sources
+                    }
                 case .discover:
                     // The browse rows first, like a storefront; sources and repos follow.
                     // Grouped by source: its name heads its first row, then each list's title.
@@ -42,6 +52,7 @@ struct BrowseView: View {
                             sourceHeading: index == 0 || discover[index - 1].source.id != item.source.id,
                             refreshToken: discoverToken)
                     }
+                    if discoverLoading { DiscoverPlaceholder() }
                     sources
                     repositories
                 }
@@ -71,28 +82,125 @@ struct BrowseView: View {
             }
             .sheet(isPresented: $addingRepo) { NavigationStack { AddRepoView() } }
             .refreshable {
-                await model.refreshRepos()
-                discoverToken += 1
+                if mode == .search {
+                    await model.refreshSavedSearches(force: true)
+                } else {
+                    await model.refreshRepos()
+                    discoverToken += 1
+                }
             }
-            .task { if mode == .discover { await model.refreshRepos() } }
+            .task {
+                if mode == .discover { await model.refreshRepos() } else { await model.refreshSavedSearches() }
+            }
+            .alert("Rename saved search", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: $renameText)
+                Button("Save") {
+                    if let renaming { model.renameSavedSearch(renaming.id, to: renameText) }
+                    renaming = nil
+                }
+                Button("Cancel", role: .cancel) { renaming = nil }
+            }
             .task(id: model.searchableSources.map(\.id)) { if mode == .discover { await loadDiscover() } }
-            .navigationDestination(for: InstalledSource.self) { SourceSearchView(source: $0) }
-            .navigationDestination(for: SavedRepo.self) { RepoDetailView(repo: $0) }
-            .navigationDestination(for: WorkRoute.self) { WorkDetailView(route: $0) }
-            .navigationDestination(for: ListingRoute.self) { ListingView(route: $0) }
+            .onChange(of: model.pendingSearch, initial: true) { _, pending in openPendingSearch(pending) }
+            .modifier(BrowseDestinations())
+        }
+    }
+
+    /// A search a `shelfbound://search` link asked for: in one source when it names one.
+    private func openPendingSearch(_ pending: PendingSearch?) {
+        guard mode == .search, let pending else { return }
+        model.pendingSearch = nil
+        path = NavigationPath()
+        if let id = pending.sourceID, let source = model.searchableSources.first(where: { $0.id == id }) {
+            path.append(SourceQueryRoute(source: source, query: pending.query))
+        } else {
+            query = pending.query
+            Task { await searchAll() }
+        }
+    }
+
+    /// Searches the person kept, each with how many results are new since they last looked.
+    @ViewBuilder
+    private var savedSearches: some View {
+        let sources = model.searchableSources
+        let saved = model.savedSearches.compactMap { search -> SavedSearchRoute? in
+            guard let source = sources.first(where: { $0.id == search.sourceID }) else { return nil }
+            return SavedSearchRoute(source: source, id: search.id, name: search.name, query: search.query,
+                                    filters: search.filters, newCount: search.newCount)
+        }
+        if !saved.isEmpty {
+            Section {
+                ForEach(saved, id: \.id) { item in
+                    NavigationLink(value: item) {
+                        HStack(spacing: 12) {
+                            RowIcon(systemImage: "bookmark.fill", color: .shelfAccent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name).lineLimit(1)
+                                Text(item.source.manifest.name).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if item.newCount > 0 {
+                                Text("\(item.newCount) new")
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.shelfBadge))
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("search.saved")
+                    .contextMenu {
+                        Button {
+                            renameText = item.name
+                            renaming = model.savedSearches.first { $0.id == item.id }
+                        } label: {
+                            Label("Rename", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) { model.removeSavedSearch(item.id) } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                }
+                .onDelete { offsets in offsets.map { saved[$0].id }.forEach { model.removeSavedSearch($0) } }
+            } header: {
+                Text("Saved searches")
+            } footer: {
+                Text("Pull down to check for new results.")
+            }
         }
     }
 
     /// Two lists from each source that has them, in the order the sources are listed.
+    /// Sources are asked side by side and each one's rows show as soon as it answers, so a
+    /// slow source doesn't hold up the others.
     private func loadDiscover() async {
-        var items: [DiscoverItem] = []
-        for source in model.searchableSources where source.manifest.has(.listings) {
-            guard let runtime = try? model.runtime(for: source.id),
-                  let listings = try? await runtime.getListings() else { continue }
-            items += listings.prefix(2).map { DiscoverItem(source: source, listing: $0) }
+        let sources = model.searchableSources.filter { $0.manifest.has(.listings) }
+        // Rows for sources that are gone leave right away; the rest stay until refreshed.
+        discover.removeAll { item in !sources.contains { $0.id == item.source.id } }
+        guard !sources.isEmpty else { return }
+        discoverLoading = true
+        await withTaskGroup(of: (String, [SourceListing]?).self) { group in
+            var found: [String: [SourceListing]] = [:]
+            for source in sources {
+                guard let runtime = try? model.runtime(for: source.id) else { continue }
+                group.addTask { (source.id, try? await runtime.getListings()) }
+            }
+            for await (id, listings) in group {
+                guard !Task.isCancelled else { continue }
+                guard let listings else { continue }
+                found[id] = listings
+                // Sources that haven't answered yet keep the rows they already had.
+                let kept = Dictionary(grouping: discover, by: { $0.source.id })
+                discover = sources.flatMap { source -> [DiscoverItem] in
+                    if let lists = found[source.id] {
+                        return lists.prefix(2).map { DiscoverItem(source: source, listing: $0) }
+                    }
+                    return kept[source.id] ?? []
+                }
+            }
         }
         guard !Task.isCancelled else { return }
-        discover = items
+        discoverLoading = false
     }
 
     @ViewBuilder
@@ -103,28 +211,74 @@ struct BrowseView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(model.searchableSources) { source in
-                NavigationLink(value: source) {
-                    HStack(spacing: 12) {
-                        SourceIcon(name: source.manifest.name)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source.manifest.name)
-                            Text(sourceLine(source.manifest)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if model.sourceUpdates[source.id] != nil {
-                            Button("Update") { Task { await model.updateSource(source.id) } }
-                                .buttonStyle(.borderedProminent).controlSize(.small)
-                        }
+                sourceLink(source)
+                    .accessibilityIdentifier("browse.source")
+                    .contextMenu {
+                        SourceActions(source: source) { path.append(ServerRoute(source: source)) }
                     }
-                }
-                .accessibilityIdentifier("browse.source")
+                    .swipeActions(edge: .leading) {
+                        Button { model.togglePin(source.id) } label: {
+                            Label(model.isPinned(source.id) ? "Unpin" : "Pin", systemImage: model.isPinned(source.id) ? "pin.slash" : "pin")
+                        }
+                        .tint(.orange)
+                    }
+                    .accessibilityAction(named: model.isPinned(source.id) ? "Unpin" : "Pin to the top") { model.togglePin(source.id) }
             }
         } header: {
-            Text(mode == .search ? "Search one source" : "Sources")
+            HStack {
+                Text(mode == .search ? "Search one source" : "Sources")
+                Spacer()
+                if model.sourceUpdates.count > 1 {
+                    Button {
+                        Task {
+                            updatingAll = true
+                            await model.updateAllSources()
+                            updatingAll = false
+                        }
+                    } label: {
+                        if updatingAll { ProgressView().controlSize(.small) } else { Text("Update all (\(model.sourceUpdates.count))") }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .textCase(nil)
+                    .disabled(updatingAll)
+                }
+            }
         } footer: {
             Text(mode == .search
                  ? "Type above to search every source at once, or pick one to search it with all of its filters."
                  : "Fics, manga and manhwa all show up in one library, whichever source they come from.")
+        }
+    }
+
+    /// A source's row. A server source that isn't set up yet opens its settings instead.
+    @ViewBuilder
+    private func sourceLink(_ source: InstalledSource) -> some View {
+        let needsServer = source.manifest.server != nil && !model.isServerConfigured(source.id)
+        if needsServer {
+            NavigationLink(value: ServerRoute(source: source)) { sourceLabel(source, line: "Set up your server to start") }
+        } else {
+            NavigationLink(value: source) { sourceLabel(source, line: sourceLine(source.manifest)) }
+        }
+    }
+
+    private func sourceLabel(_ source: InstalledSource, line: String) -> some View {
+        HStack(spacing: 12) {
+            SourceIcon(name: source.manifest.name)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(source.manifest.name)
+                    if model.isPinned(source.id) {
+                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
+                            .accessibilityLabel("Pinned")
+                    }
+                }
+                Text(line).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if model.sourceUpdates[source.id] != nil {
+                Button("Update") { Task { await model.updateSource(source.id) } }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+            }
         }
     }
 
@@ -167,7 +321,7 @@ struct BrowseView: View {
     private func repoLine(_ repo: SavedRepo) -> String {
         var parts: [String] = []
         if let count = repo.sourceCount { parts.append(count == 1 ? "1 source" : "\(count) sources") }
-        if let checked = repo.checkedAt { parts.append("checked " + checked.formatted(.relative(presentation: .named))) }
+        if let checked = repo.checkedAt { parts.append("checked " + model.settings.dateStyle.string(checked).lowercasedFirst) }
         return parts.isEmpty ? (repo.url.host ?? "") : parts.joined(separator: " · ")
     }
 
@@ -391,6 +545,36 @@ struct WorkCard: View {
     }
 }
 
+/// Stand-in rows while the sources answer, so what's below doesn't jump when they arrive.
+@MainActor
+struct DiscoverPlaceholder: View {
+    var body: some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(0..<5, id: \.self) { _ in ListingTile.placeholder }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 4)
+            }
+            .scrollDisabled(true)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .accessibilityLabel("Loading lists")
+        }
+    }
+}
+
+/// A saved search opened from the Search tab.
+struct SavedSearchRoute: Hashable {
+    let source: InstalledSource
+    let id: UUID
+    let name: String
+    let query: String
+    let filters: [String: [String]]
+    let newCount: Int
+}
+
 struct DiscoverItem: Identifiable {
     let source: InstalledSource
     let listing: SourceListing
@@ -420,6 +604,11 @@ struct SourceSearchView: View {
     /// Filters to start with, as when a tag on a work's page opens this search.
     var initialValues: [String: [String]]? = nil
     var title: String? = nil
+    /// Text to start with, as when a saved search or an author's name opens this search.
+    var initialQuery: String? = nil
+    /// The saved search this screen was opened from. Its first results count as looked at
+    /// even if the source's filters have changed since it was saved.
+    var savedID: UUID? = nil
 
     @State private var query = ""
     @State private var results: [WorkSummary] = []
@@ -490,70 +679,63 @@ struct SourceSearchView: View {
     @State private var pagedValues: [String: [String]]?
     /// Pages in a row that brought only works already shown.
     @State private var repeatPages = 0
+    /// A new search (not a next page) failed while older results are still on screen.
+    @State private var firstPageFailed = false
+    /// Results that weren't there the last time the person looked at this saved search.
+    @State private var newIDs: Set<String> = []
+    @State private var namingSaved = false
+    @State private var usedSavedID = false
+    @State private var savedName = ""
+
+    /// The saved search that the results on screen belong to, if they were saved.
+    private var currentSaved: SavedSearch? {
+        guard let text = searchedText, let used = pagedValues else { return nil }
+        return model.savedSearch(sourceID: source.id, query: text, filters: used)
+    }
+
+    /// A finished search with something to it can be saved.
+    private var canSave: Bool {
+        guard let text = searchedText, let used = pagedValues else { return false }
+        if currentSaved != nil { return true }
+        return !results.isEmpty && (!text.isEmpty || filters.contains { $0.isActive(in: used) })
+    }
+
+    /// Search results as covers get a scroll view of their own instead of the List (see
+    /// PagedCoverGrid). The genre grid, browse lists and list layout stay in the List.
+    private var coverResults: Bool { layout == .covers && !results.isEmpty && !showingListings }
 
     var body: some View {
-        List {
-            if idle && !chipGrids.isEmpty {
-                ForEach(chipGrids) { filter in
-                    Section {
-                        GenreGrid(filter: filter, values: $staged)
-                    } header: {
-                        Text(filter.label)
-                    }
+        // A ZStack rather than a Group, so the modifiers below attach once to a container
+        // that stays put, not separately to each branch (which would reset the search
+        // field when the results swap the List for the grid).
+        ZStack {
+            if coverResults {
+                PagedCoverGrid(
+                    items: results.map { work in
+                        CoverGrid.Item(
+                            route: WorkRoute(key: WorkKey(sourceID: source.id, workID: work.id), summary: work),
+                            format: work.format ?? source.manifest.defaultFormat,
+                            caption: newIDs.contains(work.id) ? "New" : nil)
+                    },
+                    page: page,
+                    hasMore: hasMore,
+                    failed: error != nil,
+                    loadMore: { loadNextPage(retry: $0) },
+                    open: { opened = $0 }
+                ) {
+                    if firstPageFailed { searchFailedBanner.padding(.horizontal, 16).padding(.top, 8) }
                 }
-            }
-            if showingListings {
-                ForEach(listings) { listing in
-                    ListingSection(source: source, listing: listing)
-                }
-            } else {
-                if let error { Text(error).foregroundStyle(Color.shelfWarning) }
-                Group {
-                    if layout == .covers {
-                        CoverGrid(items: results.map { work in
-                            CoverGrid.Item(
-                                route: WorkRoute(key: WorkKey(sourceID: source.id, workID: work.id), summary: work),
-                                format: work.format ?? source.manifest.defaultFormat)
-                        }) { opened = $0 }
-                    } else {
-                        ForEach(results) { work in
-                            NavigationLink(value: WorkRoute(key: WorkKey(sourceID: source.id, workID: work.id), summary: work)) {
-                                WorkCard(work: work, format: work.format ?? source.manifest.defaultFormat)
-                            }
-                            .accessibilityIdentifier("work.result")
-                        }
-                    }
-                    if hasMore {
-                        // Scrolling to the end loads the next page. The task restarts when the
-                        // page changes, so it keeps going while this row stays on screen. The
-                        // load runs in its own Task: this row's task is cancelled whenever the
-                        // row scrolls away or the list redraws, and a cancelled load used to
-                        // end the paging after the first page or two.
-                        HStack {
-                            Spacer()
-                            if error != nil && page > 0 {
-                                Button("Try again") { loadNextPage(retry: true) }
-                            } else {
-                                ProgressView()
-                            }
-                            Spacer()
-                        }
-                        .listRowBackground(Color.clear)
-                        .task(id: page) { loadNextPage(retry: false) }
-                    }
-                }
-                // A fresh view per layout, so switching mid-search never diffs a list
-                // against a grid.
-                .id(layout)
                 .opacity(reloading ? 0.35 : 1)
                 .allowsHitTesting(!reloading)
+            } else {
+                resultsList
             }
         }
         // One background for the list and the chip bar, so they match when the list is empty.
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !filters.isEmpty { filterBar }
+            if !filters.isEmpty || canSave { filterBar }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if idle && stagedCount > 0 {
@@ -600,6 +782,7 @@ struct SourceSearchView: View {
                 results = []
                 searchedText = nil
                 error = nil
+                firstPageFailed = false
                 hasMore = false
                 loading = false
             }
@@ -611,6 +794,17 @@ struct SourceSearchView: View {
         .sheet(isPresented: $showingFilters) {
             FilterSheet(sourceID: source.id, filters: filters, values: values) { values = $0 }
         }
+        .alert("Save this search", isPresented: $namingSaved) {
+            TextField("Name", text: $savedName)
+            Button("Save") {
+                guard let text = searchedText, let used = pagedValues else { return }
+                model.saveSearch(sourceID: source.id, name: savedName, query: text, filters: used, seen: results.map(\.id))
+                Haptics.light()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It's kept on the Search tab, with a count of the results that are new since you last looked.")
+        }
         .navigationTitle(title ?? source.manifest.name)
         .navigationDestination(item: $opened) { WorkDetailView(route: $0) }
         .toolbar {
@@ -620,22 +814,90 @@ struct SourceSearchView: View {
         .task { await setUp() }
         .browserVerification($verifying)
         .onChange(of: model.verifiedCount) { _, _ in
-            if error != nil, !query.isEmpty { Task { await run(page: 1) } }
+            if error != nil, !query.isEmpty || firstPageFailed { Task { await run(page: 1) } }
         }
+    }
+
+    /// The genre grid and browse lists before searching, and results in the list layout.
+    private var resultsList: some View {
+        // Fetch the next page while this many rows are still below, not at the last one.
+        let trigger = Set(results.suffix(10).map(\.id))
+        return List {
+            if idle && !chipGrids.isEmpty {
+                ForEach(chipGrids) { filter in
+                    Section {
+                        GenreGrid(filter: filter, values: $staged)
+                    } header: {
+                        Text(filter.label)
+                    }
+                }
+            }
+            if showingListings {
+                ForEach(listings) { listing in
+                    ListingSection(source: source, listing: listing)
+                }
+            } else {
+                if firstPageFailed && !results.isEmpty {
+                    searchFailedBanner
+                } else if let error, results.isEmpty || !hasMore {
+                    Text(error).foregroundStyle(Color.shelfWarning)
+                }
+                // No modifiers on a Group of rows here: SwiftUI copies them onto every row,
+                // and an .id() there once gave every row the same identity, which made the
+                // list leave big gaps and jump when a page was added.
+                ForEach(results) { work in
+                    NavigationLink(value: WorkRoute(key: WorkKey(sourceID: source.id, workID: work.id), summary: work)) {
+                        WorkCard(work: work, format: work.format ?? source.manifest.defaultFormat,
+                                 sourceLine: newIDs.contains(work.id) ? "New since you last looked" : nil)
+                    }
+                    .accessibilityIdentifier("work.result")
+                    .onAppear { if hasMore, trigger.contains(work.id) { loadNextPage(retry: false) } }
+                }
+                if hasMore && !results.isEmpty {
+                    PageFooter(hasMore: true, failed: error != nil, page: page) { loadNextPage(retry: $0) }
+                        .listRowBackground(Color.clear)
+                }
+            }
+        }
+        .opacity(reloading ? 0.35 : 1)
+        .allowsHitTesting(!reloading)
+    }
+
+    /// A new search failed and the results below are from the one before it.
+    private var searchFailedBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(error ?? "Search failed").foregroundStyle(Color.shelfWarning)
+            Text("These results are from your last search.").font(.footnote).foregroundStyle(.secondary)
+            Button("Try again") { Task { await run(page: 1) } }
+                .buttonStyle(.borderless)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The chips sit under the search field and stay put while results scroll.
     private var filterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button { showingFilters = true } label: {
-                    FilterChipLabel(
-                        text: activeCount == 0 ? "Filters" : "Filters · \(activeCount)", on: false,
-                        systemImage: "line.3.horizontal.decrease")
+                if !filters.isEmpty {
+                    Button { showingFilters = true } label: {
+                        FilterChipLabel(
+                            text: activeCount == 0 ? "Filters" : "Filters · \(activeCount)", on: false,
+                            systemImage: "line.3.horizontal.decrease")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("filters.all")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("filters.all")
                 SearchLayoutToggle(layout: $layout)
+                if canSave {
+                    let saved = currentSaved
+                    Button { toggleSaved(saved) } label: {
+                        FilterChipLabel(text: saved == nil ? "Save" : "Saved", on: saved != nil,
+                                        systemImage: saved == nil ? "bookmark" : "bookmark.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(saved == nil ? "Save this search" : "Remove this saved search")
+                    .accessibilityIdentifier("search.save")
+                }
                 ForEach(chipFilters) { filter in
                     switch filter.type {
                     case .select, .multi, .toggle: FilterChip(filter: filter, values: $values)
@@ -647,6 +909,19 @@ struct SourceSearchView: View {
             .padding(.vertical, 8)
         }
         .background(Color(.systemGroupedBackground))
+    }
+
+    /// Saves the search on screen (after asking for a name), or forgets it if it was saved.
+    private func toggleSaved(_ saved: SavedSearch?) {
+        if let saved {
+            model.removeSavedSearch(saved.id)
+            newIDs = []
+            return
+        }
+        guard let text = searchedText, let used = pagedValues else { return }
+        let defaults = Dictionary(filters.map { ($0.id, $0.defaultValue ?? []) }, uniquingKeysWith: { first, _ in first })
+        savedName = SavedSearch.suggestedName(query: text, filters: used, defaults: defaults)
+        namingSaved = true
     }
 
     /// Puts the genres picked in the grid into the filters, which runs the search.
@@ -678,15 +953,18 @@ struct SourceSearchView: View {
             listings = (try? await runtime.getListings()) ?? []
         }
         values = start
-        if initialValues != nil {
+        if let initialQuery { query = initialQuery }
+        if initialValues != nil || initialQuery != nil {
             searchedText = ""
-            await run(page: 1)
+            await run(page: 1, typed: initialQuery)
         }
     }
 
-    private func run(page: Int) async {
+    /// `typed` stands in for the search field on the first search of a screen opened with
+    /// its text already chosen.
+    private func run(page: Int, typed: String? = nil) async {
         // Later pages continue the search on screen, not whatever is typed in the field now.
-        let text = page == 1 ? query.trimmingCharacters(in: .whitespaces) : (searchedText ?? "")
+        let text = page == 1 ? (typed ?? query).trimmingCharacters(in: .whitespaces) : (searchedText ?? "")
         let filters = page == 1 ? values : (pagedValues ?? values)
         guard page > 1 || !text.isEmpty || activeFilters || searchedText != nil else { return }
         generation += 1
@@ -705,22 +983,39 @@ struct SourceSearchView: View {
             results = page == 1 ? fresh : results + fresh
             searchedText = text
             pagedValues = filters
+            // A saved search: note which of these are new, and count them all as seen now.
+            let opened = page == 1 && !usedSavedID ? model.savedSearches.first(where: { $0.id == savedID }) : nil
+            if page == 1 { usedSavedID = true }
+            if let saved = opened ?? model.savedSearch(sourceID: source.id, query: text, filters: filters) {
+                let unseen = model.viewedSavedSearch(saved.id, resultIDs: fresh.map(\.id))
+                // Only the first page's are marked: further down, "not seen" just means never scrolled to.
+                if page == 1 { newIDs = unseen }
+            } else if page == 1 {
+                newIDs = []
+            }
             self.page = page
             // Follow the site. A page of nothing but repeats doesn't end the list, but
             // three in a row does, so a site that never says it's done can't loop forever.
             repeatPages = fresh.isEmpty && page > 1 ? repeatPages + 1 : 0
             hasMore = result.hasMore && repeatPages < 3
             error = nil
+            firstPageFailed = false
         } catch {
             guard mine == generation else { return }
             // A cancelled request isn't a failure to show; the next scroll asks again.
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             self.error = error.readable
-            if let request = error.verification { verifying = request }
+            firstPageFailed = page == 1
+            if let request = model.verificationToShow(for: error) { verifying = request }
         }
     }
 
     private func loadNextPage(retry: Bool) {
+        // After a failed new search, "Try again" means that search, not more of the old one.
+        if firstPageFailed {
+            if retry, !loading { Task { await run(page: 1) } }
+            return
+        }
         guard hasMore, !loading, retry || error == nil else { return }
         if retry { error = nil }
         let next = page + 1
@@ -984,5 +1279,21 @@ enum GenreMatch {
             }
         }
         return row[b.count]
+    }
+}
+
+/// Where rows in Discover and Search lead.
+private struct BrowseDestinations: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .navigationDestination(for: InstalledSource.self) { SourceSearchView(source: $0) }
+            .navigationDestination(for: SourceQueryRoute.self) { SourceSearchView(source: $0.source, initialQuery: $0.query) }
+            .navigationDestination(for: ServerRoute.self) { ServerSettingsView(source: $0.source) }
+            .navigationDestination(for: SavedRepo.self) { RepoDetailView(repo: $0) }
+            .navigationDestination(for: WorkRoute.self) { WorkDetailView(route: $0) }
+            .navigationDestination(for: ListingRoute.self) { ListingView(route: $0) }
+            .navigationDestination(for: SavedSearchRoute.self) {
+                SourceSearchView(source: $0.source, initialValues: $0.filters, title: $0.name, initialQuery: $0.query, savedID: $0.id)
+            }
     }
 }

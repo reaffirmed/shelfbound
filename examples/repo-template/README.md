@@ -31,8 +31,10 @@ Publish `dist/` and give people the URL of the folder. The app pins your public 
 | `contentRating` | `safe`, `mature` or `explicit`. People choose the highest rating they see in Settings |
 | `languages`, `domains` | Languages, and every host the source contacts. `*.example.org` allows subdomains |
 | `rateLimit` | Optional. `{ "minIntervalMs": 3000 }` spaces requests further apart than the default one second |
-| `capabilities` | Optional. `filters` (has `getFilters`), `links` (has `resolveLink`), `listings` (has `getListings` and `getListing`), `account` (sign-in, see below), `discovery` (chapters live on other sites) |
+| `capabilities` | Optional. `filters` (has `getFilters`), `links` (has `resolveLink`), `listings` (has `getListings` and `getListing`), `account` (sign-in, see below), `discovery` (chapters live on other sites), `server` (a server the person runs, see below), `progress` (keeps reading progress in step with the site) |
 | `account` | With the `account` capability: `{ "loginURL": "https://example.org/login" }`, the site's own sign-in page on one of `domains` |
+| `server` | With the `server` capability: what the person fills in, see "Self-hosted servers" below |
+| `minAppVersion` | Optional. The oldest app that can install the source, like `0.7.0` |
 
 `main.js` sets `globalThis.source` to an object with these async functions:
 
@@ -46,6 +48,7 @@ Publish `dist/` and give people the URL of the folder. The app pins your public 
 | `suggest(filterID, text)` | Optional. Names for a `tags` filter with `suggests: true` that match what the person typed: `[{ id, label }]` |
 | `getListings()` | Optional, with the `listings` capability. `[{ id, title, subtitle? }]`: lists people can browse without searching, like "Freshly updated", "Trending" or "Best of all time". The first one shows on the Browse tab |
 | `getListing(id, page)` | Optional, with the `listings` capability. One page of a list from `getListings`, shaped like `search`'s result: `{ results, hasMore }` |
+| `getSeries(id, page)` | Optional (app 0.6 and later). One page of the works in a series, in the series' order, shaped like `search`'s result. `id` is the `id` of an entry in `getWork`'s `series`. With it, a series on a work's page opens in the app; without it, the series links to `url` |
 | `idFromURL(url)` | Optional. The work ID for a link to a work on your site, or `null`. Lets people import a list of links (AO3 bookmarks, a reading list) |
 | `resolveLink(url)` | Optional, with the `links` capability. Reads a chapter page on one of your `domains` that another source handed over, and returns chapter content |
 
@@ -73,6 +76,47 @@ The only API available is `host`:
 - `host.settings.get(key)` and `host.log(...)`. `host.settings.get("maxRating")` is the highest rating the person chose to see.
 
 There are no timers, files, `URL` class, or other network APIs. Use `encodeURIComponent` to build query strings.
+
+## Self-hosted servers
+
+A source for a server the person runs themselves (Komga and Kavita in the
+[extra repo](https://github.com/reaffirmed/shelfbound-sources-extra) are examples) has the `server`
+capability and may list no `domains`. The app asks for the fields in `server` when the source is
+first opened, keeps `secret` fields in the Keychain, and passes every value through
+`host.settings.get(fieldID)`. The `url` field arrives with its scheme and no trailing slash, and its
+host is the only one the source can reach. Local addresses (`http://192.168.1.20:25600`, `nas.local`)
+work.
+
+```json
+"capabilities": ["server", "progress"],
+"domains": [],
+"server": {
+  "help": "Where to find the API key.",
+  "fields": [
+    { "id": "url", "label": "Address", "type": "url", "placeholder": "http://192.168.1.20:25600", "required": true },
+    { "id": "apiKey", "label": "API key", "type": "secret", "required": true }
+  ],
+  "imageHeaders": { "X-API-Key": "{apiKey}" }
+}
+```
+
+`type` is `url`, `text` or `secret`; one `url` field is required. `imageHeaders` and `imageQuery`
+are added to covers and pages from the server when the app loads or downloads them (`{fieldID}`
+stands for the person's value). Leave the key out of the cover and page links a source returns:
+links are saved with the library and the download queue, and a key in one would be saved too.
+
+Server sources may add:
+
+| Function | Returns |
+| --- | --- |
+| `checkServer()` | A line about the server, like `"Connected as dana. 3 libraries."`, or throws why it can't connect. Runs from **Save and check connection** |
+| `setReadProgress(id, chapterId, page, pageCount, read)` | With the `progress` capability. `page` counts from 0 while the person reads (sent at most every few seconds), or is `null` when a chapter is marked read (`read` true) or unread |
+
+With `progress`, chapters from `getChapters` may carry `read` (the server has it as read) and
+`lastPage` (from 0, where the person stopped). The app marks those chapters read and continues from
+a part-read one when there's no place saved on the phone.
+
+Try a server source with `--set`: `npx shelf-repo run --set url=http://nas:25600 --set apiKey=… sources/komga search "" 1`.
 
 ## Sites with bot checks
 
@@ -104,8 +148,10 @@ empty when the person searches by filters alone.
 
 `group` puts filters under a heading on the Filters screen. `workField` names the work
 field the filter searches by (`fandoms`, `relationships`, `characters`, `tags`,
-`warnings`, `categories`, `rating` or `language`): tapping one of those tags on a work's
-page then opens a search for it, and holding it offers a search without it.
+`warnings`, `categories`, `rating`, `language` or `authors`): tapping one of those tags
+on a work's page then opens a search for it, and holding it offers a search without it.
+An `authors` filter is what an author's page uses to list their works (app 0.6 and later);
+without one, the app searches for the author's name.
 
 Apps before 0.4 only know `select`, `multi` and `toggle`. Check `host.filterTypes`
 before offering the others:
