@@ -119,15 +119,48 @@ enum AutoBackup {
         return documents.appendingPathComponent("Backups", isDirectory: true)
     }
 
+    /// A due backup is being written.
+    private static var running = false
+
     static func runIfDue(_ model: AppModel) {
-        guard let interval = model.settings.autoBackup.seconds else { return }
+        guard !running, let interval = model.settings.autoBackup.seconds else { return }
         if let last = lastBackup, Date().timeIntervalSince(last) < interval { return }
-        do {
-            try run(model)
-        } catch {
-            // A folder that went away (iCloud signed out, the folder deleted): try the app's own.
-            if folder.isSet, (try? write(model, to: nil)) != nil { return }
+        // The library is copied here. Making the file and writing it happen off the main
+        // thread: a big library takes a moment, and iCloud Drive can be slow to answer.
+        let backup = model.backupSnapshot()
+        let name = prefix + stampFormatter.string(from: Date()) + ".json"
+        let picked: FolderBookmark? = folder.isSet ? folder : nil
+        let local = localFolder
+        let keep = model.settings.keepBackups
+        let namePrefix = prefix
+        running = true
+        Task {
+            let saved = await Task.detached(priority: .utility) {
+                AutoBackup.store(backup, named: name, picked: picked, local: local, keep: keep, prefix: namePrefix)
+            }.value
+            running = false
+            if saved { UserDefaults.standard.set(Date(), forKey: lastKey) }
         }
+    }
+
+    /// Writes a backup to the picked folder, or to the app's own when that one went away
+    /// (iCloud signed out, the folder deleted). True when it was saved.
+    nonisolated private static func store(
+        _ backup: LibraryBackup, named name: String, picked: FolderBookmark?, local: URL, keep: Int, prefix: String
+    ) -> Bool {
+        guard let data = try? LibraryBackup.encoder().encode(backup) else { return false }
+        func save(in folder: URL) -> Bool {
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try CoordinatedFile.write(data, to: folder.appendingPathComponent(name))
+                prune(in: folder, keep: keep, prefix: prefix)
+                return true
+            } catch {
+                return false
+            }
+        }
+        if let picked, picked.withAccess({ save(in: $0) }) == true { return true }
+        return save(in: local)
     }
 
     /// Makes a backup now. Returns the file's name.
@@ -148,7 +181,7 @@ enum AutoBackup {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = prefix + stampFormatter.string(from: Date()) + ".json"
         try CoordinatedFile.write(data, to: folder.appendingPathComponent(name))
-        prune(in: folder, keep: model.settings.keepBackups)
+        prune(in: folder, keep: model.settings.keepBackups, prefix: prefix)
         UserDefaults.standard.set(Date(), forKey: lastKey)
         return name
     }
@@ -191,7 +224,7 @@ enum AutoBackup {
         if folder.isSet { folder.withAccess { _ in CoordinatedFile.delete(file.url) } } else { CoordinatedFile.delete(file.url) }
     }
 
-    private static func prune(in folder: URL, keep: Int) {
+    nonisolated private static func prune(in folder: URL, keep: Int, prefix: String) {
         let backups = CoordinatedFile.list(folder)
             .filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "json" }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }

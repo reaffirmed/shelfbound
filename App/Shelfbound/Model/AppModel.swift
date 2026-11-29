@@ -1475,6 +1475,14 @@ final class AppModel {
     // MARK: - Backup
 
     func makeBackup() throws -> Data {
+        try LibraryBackup.encoder().encode(backupSnapshot())
+    }
+
+    /// What a backup holds, as it is right now. Turning it into a file is the slow part,
+    /// which automatic backups do off the main thread.
+    func backupSnapshot() -> LibraryBackup {
+        // An open reader's latest place belongs in the backup too.
+        flushPositions()
         var state = library
         state.records = state.records.filter {
             $0.value.inLibrary || $0.value.lastReadAt != nil || !$0.value.glossary.isEmpty || !($0.value.highlights ?? []).isEmpty
@@ -1486,7 +1494,7 @@ final class AppModel {
             if let name = record.customCover, let data = try? Data(contentsOf: CustomCovers.url(for: name)) { covers[name] = data }
         }
         backup.covers = covers.isEmpty ? nil : covers
-        return try LibraryBackup.encoder().encode(backup)
+        return backup
     }
 
     /// Merges a backup into this install: its works replace the same works here (others
@@ -1498,7 +1506,8 @@ final class AppModel {
             try? data.write(to: CustomCovers.url(for: name), options: .atomic)
         }
         for (id, var record) in backup.library.records {
-            if let cover = record.customCover, !CustomCovers.exists(cover) { record.customCover = nil }
+            // A cover is a file name in the covers folder, never a path out of it.
+            if let cover = record.customCover, cover.contains("/") || !CustomCovers.exists(cover) { record.customCover = nil }
             library.records[id] = record
             report.works += 1
         }
