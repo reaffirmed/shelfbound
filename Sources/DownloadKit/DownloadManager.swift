@@ -70,6 +70,8 @@ public actor DownloadManager {
     private var blockedHosts: Set<String> = []
     private var started = false
     private var observers: [UUID: @Sendable (DownloadSnapshot) -> Void] = [:]
+    /// Pages finished in the last few seconds, for the speed shown in the queue.
+    private var recentBytes: [(at: Date, bytes: Int64)] = []
 
     public init(
         layout: DownloadLayout, resolver: ChapterResolver, transfer: FileTransfer, network: NetworkConditions,
@@ -81,7 +83,7 @@ public actor DownloadManager {
         self.transfer = transfer
         self.network = network
         self.settings = settings
-        self.throttle = throttle
+        self.throttle = settings.speed == .normal ? throttle : settings.speed.throttle
         self.now = now
     }
 
@@ -131,6 +133,13 @@ public actor DownloadManager {
 
     public func update(settings: DownloadSettings) {
         let wasPaused = self.settings.paused
+        if settings.speed != self.settings.speed {
+            // Keep count of what's running; only the limits change.
+            let limits = settings.speed.throttle
+            throttle.maxPerHost = limits.maxPerHost
+            throttle.minInterval = limits.minInterval
+            throttle.maxTotal = limits.maxTotal
+        }
         self.settings = settings
         enforceStorage()
         if settings.paused && !wasPaused { pauseTransfers() }
@@ -154,7 +163,18 @@ public actor DownloadManager {
         s.overLimit = overLimit
         s.limitBytes = settings.storageLimitBytes
         s.blockedHosts = blockedHosts.sorted()
+        s.bytesPerSecond = speed
         return s
+    }
+
+    private static let speedWindow: TimeInterval = 8
+
+    private var speed: Double {
+        let cutoff = now().addingTimeInterval(-Self.speedWindow)
+        let recent = recentBytes.filter { $0.at > cutoff }
+        guard let first = recent.first else { return 0 }
+        let span = max(1, now().timeIntervalSince(first.at))
+        return Double(recent.reduce(0) { $0 + $1.bytes }) / min(Self.speedWindow, max(span, 2))
     }
 
     /// Queues chapters that aren't downloaded or queued yet. Returns how many were added.
@@ -193,14 +213,34 @@ public actor DownloadManager {
 
     public func retry(_ ref: ChapterRef) {
         guard let i = jobs.firstIndex(where: { $0.id == ref.id }) else { return }
-        jobs[i].state = jobs[i].pages == nil ? .waiting : .downloading
-        if var pages = jobs[i].pages {
-            for p in pages.indices { pages[p].attempts = 0 }
-            jobs[i].pages = pages
-        }
+        reset(i)
         saveQueue()
         changed()
         pump()
+    }
+
+    /// Tries every failed chapter again. Returns how many.
+    @discardableResult
+    public func retryAllFailed() -> Int {
+        let failed = jobs.indices.filter { jobs[$0].isFailed }
+        for i in failed { reset(i) }
+        if !failed.isEmpty {
+            saveQueue()
+            changed()
+            pump()
+        }
+        return failed.count
+    }
+
+    private func reset(_ i: Int) {
+        jobs[i].state = jobs[i].pages == nil ? .waiting : .downloading
+        if var pages = jobs[i].pages {
+            for p in pages.indices {
+                pages[p].attempts = 0
+                retryAfter[Self.taskID(jobs[i].id, pages[p].index)] = nil
+            }
+            jobs[i].pages = pages
+        }
     }
 
     // MARK: - Downloaded chapters
@@ -240,7 +280,11 @@ public actor DownloadManager {
         switch stored.content {
         case let .images(pages):
             let folder = layout.folder(for: ref)
-            return .images(pages.map { ImagePage(url: folder.appendingPathComponent($0.url.relativeString)) })
+            return .images(pages.map { page in
+                // A page skipped when it kept failing is still the site's address.
+                if let scheme = page.url.scheme?.lowercased(), scheme == "https" || scheme == "http" { return page }
+                return ImagePage(url: folder.appendingPathComponent(page.url.relativeString))
+            })
         default:
             return stored.content
         }
@@ -461,6 +505,9 @@ public actor DownloadManager {
                 try FileManager.default.moveItem(at: file, to: destination)
                 pages[p].done = true
                 pages[p].bytes = Int64((try? destination.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+                let cutoff = now().addingTimeInterval(-Self.speedWindow)
+                recentBytes.removeAll { $0.at < cutoff }
+                recentBytes.append((now(), pages[p].bytes))
                 try? FileManager.default.removeItem(at: layout.resumeData.appendingPathComponent(DownloadLayout.safeName(taskID)))
                 retryAfter[taskID] = nil
             } catch {
@@ -476,7 +523,14 @@ public actor DownloadManager {
                 try? resumeData.write(to: layout.resumeData.appendingPathComponent(DownloadLayout.safeName(taskID)))
             }
             if pages[p].attempts >= maxAttempts {
-                jobs[j].state = .failed(message)
+                if settings.skipFailedPages {
+                    // Leave this page to load from the site, and save the rest.
+                    pages[p].done = true
+                    pages[p].skipped = true
+                    retryAfter[taskID] = nil
+                } else {
+                    jobs[j].state = .failed(message)
+                }
             } else {
                 retryAfter[taskID] = now().addingTimeInterval(pow(2, Double(pages[p].attempts)))
             }
@@ -485,9 +539,17 @@ public actor DownloadManager {
 
         if pages.allSatisfy(\.done) {
             let request = jobs[j].request
-            let content = ChapterContent.images(pages.map { ImagePage(url: URL(string: $0.file)!) })
+            let skipped = pages.filter { $0.skipped == true }.count
+            if skipped == pages.count {
+                jobs[j].state = .failed("None of the pages would download.")
+                saveQueue()
+                changed()
+                pump()
+                return
+            }
+            let content = ChapterContent.images(pages.map { $0.skipped == true ? $0.page : ImagePage(url: URL(string: $0.file)!) })
             do {
-                try write(content, for: request, bytes: pages.reduce(0) { $0 + $1.bytes })
+                try write(content, for: request, bytes: pages.reduce(0) { $0 + $1.bytes }, missing: skipped)
                 jobs.remove(at: j)
             } catch {
                 jobs[j].state = .failed("Couldn't save: \(error.localizedDescription)")
@@ -499,12 +561,13 @@ public actor DownloadManager {
         pump()
     }
 
-    private func write(_ content: ChapterContent, for request: DownloadRequest, bytes: Int64?) throws {
+    private func write(_ content: ChapterContent, for request: DownloadRequest, bytes: Int64?, missing: Int = 0) throws {
         let folder = layout.folder(for: request.ref)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var info = DownloadedChapter(
             ref: request.ref, workTitle: request.workTitle, chapterTitle: request.chapterTitle,
             format: request.format, bytes: 0, downloadedAt: now(), readAt: nil)
+        info.missingPages = missing > 0 ? missing : nil
         let data = try encode(StoredChapter(info: info, content: content))
         try data.write(to: layout.chapterFile(for: request.ref), options: .atomic)
         info.bytes = (bytes ?? 0) + Int64(data.count)

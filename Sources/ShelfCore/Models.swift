@@ -45,12 +45,14 @@ public struct SourceManifest: Codable, Sendable, Hashable, Identifiable {
     public var capabilities: [String]?
     /// With the "account" capability: where the person signs in.
     public var account: AccountConfig?
+    /// With the "server" capability: what the person fills in to reach their own server.
+    public var server: ServerConfig?
 
     public init(
         id: String, name: String, version: String, kind: ContentKind,
         languages: [String], contentRating: ContentRating, domains: [String],
         minAppVersion: String? = nil, format: WorkFormat? = nil, rateLimit: RateLimit? = nil,
-        capabilities: [String]? = nil, account: AccountConfig? = nil
+        capabilities: [String]? = nil, account: AccountConfig? = nil, server: ServerConfig? = nil
     ) {
         self.id = id
         self.name = name
@@ -64,6 +66,7 @@ public struct SourceManifest: Codable, Sendable, Hashable, Identifiable {
         self.rateLimit = rateLimit
         self.capabilities = capabilities
         self.account = account
+        self.server = server
     }
 
     public var defaultFormat: WorkFormat { format ?? (kind == .text ? .fic : .manga) }
@@ -75,6 +78,63 @@ public struct SourceManifest: Codable, Sendable, Hashable, Identifiable {
 
 public enum SourceCapability: String, Sendable {
     case filters, links, discovery, listings, account
+    /// Reads from a server the person runs (Komga, Kavita). The app asks for its address
+    /// and sign-in (see `ServerConfig`), and the source may reach that server only.
+    case server
+    /// Keeps reading progress in step with the site: chapters it lists carry `read` and
+    /// `lastPage`, and the app calls `setReadProgress` as the person reads.
+    case progress
+}
+
+/// What a source with the "server" capability asks for. The values reach the script
+/// through `host.settings.get(fieldID)`; the address field also decides which host the
+/// source may contact. Secrets are kept in the Keychain.
+public struct ServerConfig: Codable, Sendable, Hashable {
+    public var fields: [Field]
+    /// A line above the fields, like where to find an API key.
+    public var help: String?
+
+    public struct Field: Codable, Sendable, Hashable, Identifiable {
+        public enum Kind: String, Codable, Sendable { case url, text, secret }
+        public var id: String
+        public var label: String
+        public var type: Kind
+        public var placeholder: String?
+        public var required: Bool?
+
+        public init(id: String, label: String, type: Kind, placeholder: String? = nil, required: Bool? = nil) {
+            self.id = id
+            self.label = label
+            self.type = type
+            self.placeholder = placeholder
+            self.required = required
+        }
+    }
+
+    public init(fields: [Field], help: String? = nil) {
+        self.fields = fields
+        self.help = help
+    }
+
+    /// The field holding the server's address: the first `url` field.
+    public var addressField: Field? { fields.first { $0.type == .url } }
+
+    /// The host the source may reach, from what the person typed.
+    public static func host(of address: String) -> String? {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard let url = URL(string: withScheme), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        return host
+    }
+
+    /// The address as the script gets it: with a scheme, without a trailing slash.
+    public static func normalized(_ address: String) -> String {
+        var trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.contains("://") { trimmed = "https://" + trimmed }
+        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+        return trimmed
+    }
 }
 
 /// How a source with the "account" capability signs in: the site's own sign-in page,
@@ -351,6 +411,10 @@ public struct Chapter: Codable, Sendable, Hashable, Identifiable {
     public var link: URL?
     /// Translation or scanlation group, so the same chapter from two groups can sit side by side.
     public var group: String?
+    /// Sources with the "progress" capability: whether the site has it as read.
+    public var read: Bool?
+    /// Sources with the "progress" capability: the last page the site has the person on, from 0.
+    public var lastPage: Int?
 
     public init(
         id: String, title: String, number: Double? = nil, publishedAt: Date? = nil,

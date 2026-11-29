@@ -80,10 +80,16 @@ public enum UpdateChecker {
         let new = picked.map { fetched[$0] }
         for chapter in new where !record.newChapterIDs.contains(chapter.id) {
             record.newChapterIDs.append(chapter.id)
+            record.newChapterFoundAt = (record.newChapterFoundAt ?? [:]).merging([chapter.id: now]) { old, _ in old }
         }
+        if !new.isEmpty { record.lastNewChapterAt = now }
         // Drop "new" marks for chapters the source removed.
         let current = Set(fetched.map(\.id))
         record.newChapterIDs.removeAll { !current.contains($0) }
+        if let found = record.newChapterFoundAt {
+            let kept = found.filter { current.contains($0.key) && record.newChapterIDs.contains($0.key) }
+            record.newChapterFoundAt = kept.isEmpty ? nil : kept
+        }
         return new
     }
 
@@ -184,5 +190,67 @@ public enum UpdateChecker {
         let names = report.found.prefix(3).map(\.title).joined(separator: ", ")
         let more = report.found.count > 3 ? " and \(report.found.count - 3) more" : ""
         return ("\(total) new chapters", names + more)
+    }
+}
+
+/// Which works an update check leaves out, so checks stay quick and sites aren't asked
+/// about works that won't change.
+public struct UpdateRules: Codable, Sendable, Hashable {
+    /// Works the source lists as finished.
+    public var skipCompleted = false
+    /// Works not opened yet.
+    public var skipUnstarted = false
+    /// Works with unread chapters, which the person isn't caught up on anyway.
+    public var skipUnread = false
+
+    public init(skipCompleted: Bool = false, skipUnstarted: Bool = false, skipUnread: Bool = false) {
+        self.skipCompleted = skipCompleted
+        self.skipUnstarted = skipUnstarted
+        self.skipUnread = skipUnread
+    }
+
+    private enum CodingKeys: String, CodingKey { case skipCompleted, skipUnstarted, skipUnread }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        skipCompleted = (try? c.decode(Bool.self, forKey: .skipCompleted)) ?? false
+        skipUnstarted = (try? c.decode(Bool.self, forKey: .skipUnstarted)) ?? false
+        skipUnread = (try? c.decode(Bool.self, forKey: .skipUnread)) ?? false
+    }
+
+    public var isEmpty: Bool { !skipCompleted && !skipUnstarted && !skipUnread }
+}
+
+public enum UpdatePolicy {
+    /// Whether the source lists the work as finished: a status like "Completed" or
+    /// "Finished", or a chapter count like "20/20".
+    public static func isCompleted(_ record: WorkRecord) -> Bool {
+        if let status = record.work?.status?.lowercased() {
+            if status.contains("incomplete") || status.contains("ongoing") || status.contains("in progress") { return false }
+            let finished = ["complete", "finished", "ended", "concluded", "cancelled", "canceled", "discontinued", "hiatus ended"]
+            if finished.contains(where: status.contains) { return true }
+        }
+        if let count = record.work?.chapterCount ?? record.summary.chapterCount {
+            let parts = count.split(separator: "/").map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count == 2, let done = Int(parts[0]), let total = Int(parts[1]), total > 0 { return done >= total }
+        }
+        return false
+    }
+
+    /// Why a work is left out of automatic update checks, or nil when it's checked.
+    /// `skippedShelves` holds the works on shelves set to skip updates.
+    public static func skipReason(_ record: WorkRecord, rules: UpdateRules, skippedShelves: Set<String> = []) -> String? {
+        if record.skipUpdates == true { return "Left out of update checks" }
+        if skippedShelves.contains(record.key.id) { return "On a shelf left out of update checks" }
+        if rules.skipCompleted, isCompleted(record) { return "Completed" }
+        if rules.skipUnstarted, !record.isStarted { return "Not started" }
+        if rules.skipUnread, record.hasUnread, record.isStarted { return "Has unread chapters" }
+        return nil
+    }
+
+    /// The works an automatic check looks at.
+    public static func targets(_ state: LibraryState, rules: UpdateRules) -> Set<WorkKey> {
+        let skippedShelves = Set(state.allShelves.filter { $0.skipUpdates == true }.flatMap(\.workIDs))
+        return Set(state.library.filter { skipReason($0, rules: rules, skippedShelves: skippedShelves) == nil }.map(\.key))
     }
 }

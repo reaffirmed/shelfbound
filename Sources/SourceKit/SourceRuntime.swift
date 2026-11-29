@@ -45,6 +45,7 @@ public final class SourceRuntime: @unchecked Sendable {
         package: SourcePackage,
         network: HostNetwork,
         settings: [String: String] = [:],
+        extraDomains: [String] = [],
         timeout: TimeInterval = 30,
         logger: @escaping @Sendable (String) -> Void = { print($0) }
     ) throws {
@@ -54,7 +55,8 @@ public final class SourceRuntime: @unchecked Sendable {
         self.manifest = package.manifest
         self.context = context
         self.network = network
-        self.policy = DomainPolicy(patterns: package.manifest.domains)
+        // A self-hosted server's address is the person's own, so it joins the manifest's domains.
+        self.policy = DomainPolicy(patterns: package.manifest.domains + extraDomains)
         self.settings = settings
         self.timeout = timeout
         self.logger = logger
@@ -148,6 +150,22 @@ public final class SourceRuntime: @unchecked Sendable {
         return id.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// Tells a server how far the person read, for sources with the "progress" capability
+    /// (self-hosted servers that keep their own reading progress).
+    public func setReadProgress(workID: String, chapterID: String, page: Int?, pageCount: Int?, read: Bool) async throws {
+        guard implements("setReadProgress") else { return }
+        let args: [Any] = [workID, chapterID, page.map { $0 as Any } ?? NSNull(), pageCount.map { $0 as Any } ?? NSNull(), read]
+        let _: IgnoredResult = try await invoke("setReadProgress", args)
+    }
+
+    /// Asks a self-hosted server whether the address and key work. Returns a line about the
+    /// server ("Komga 1.11, 3 libraries"), or throws the reason it doesn't.
+    public func checkServer() async throws -> String? {
+        guard implements("checkServer") else { return nil }
+        let line: String? = try await invoke("checkServer", [])
+        return line
+    }
+
     /// Whether the script defines an optional function.
     public func implements(_ function: String) -> Bool { optionalFunctions.contains(function) }
 
@@ -174,6 +192,10 @@ public final class SourceRuntime: @unchecked Sendable {
     }
 
     // MARK: - Calling into JavaScript
+
+    private struct IgnoredResult: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
 
     private func invoke<T: Decodable>(_ function: String, _ args: [Any]) async throws -> T {
         let json = try await call(function, args)
@@ -299,7 +321,8 @@ public final class SourceRuntime: @unchecked Sendable {
             }
         }
         for name in ["getFilters", "getListings", "getListing", "resolveLink", "getLatest", "idFromURL",
-                     "getAccount", "getAccountLists", "getAccountList", "setWorkState", "suggest", "getSeries"] {
+                     "getAccount", "getAccountLists", "getAccountList", "setWorkState", "suggest", "getSeries",
+                     "setReadProgress", "checkServer"] {
             if let fn = source.objectForKeyedSubscript(name), !fn.isUndefined, !fn.isNull {
                 optionalFunctions.insert(name)
             }

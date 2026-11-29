@@ -89,6 +89,10 @@ public struct CustomShelf: Codable, Sendable, Hashable, Identifiable {
     public var name: String
     /// `WorkKey.id` of each work, in the order added.
     public var workIDs: [String]
+    /// This shelf's own sort. Nil uses the library's.
+    public var sort: LibrarySort?
+    /// Works on this shelf are left out of automatic update checks.
+    public var skipUpdates: Bool?
 
     public init(id: UUID = UUID(), name: String, workIDs: [String] = []) {
         self.id = id
@@ -111,6 +115,7 @@ extension LibraryState {
 
     public mutating func removeSavedSearch(_ id: UUID) {
         savedSearches?.removeAll { $0.id == id }
+        recordDeletion("search:" + id.uuidString)
     }
 
     /// Makes a shelf, or returns the one already called that.
@@ -132,8 +137,24 @@ extension LibraryState {
         shelves = list
     }
 
+    public mutating func updateShelf(_ id: UUID, _ change: (inout CustomShelf) -> Void) {
+        guard var list = shelves, let index = list.firstIndex(where: { $0.id == id }) else { return }
+        change(&list[index])
+        shelves = list
+    }
+
+    public mutating func moveShelves(from source: IndexSet, to destination: Int) {
+        guard var list = shelves else { return }
+        let moving = source.sorted().map { list[$0] }
+        for index in source.sorted(by: >) { list.remove(at: index) }
+        let before = source.filter { $0 < destination }.count
+        list.insert(contentsOf: moving, at: max(0, min(list.count, destination - before)))
+        shelves = list
+    }
+
     public mutating func removeShelf(_ id: UUID) {
         shelves?.removeAll { $0.id == id }
+        recordDeletion("shelf:" + id.uuidString)
     }
 
     /// Puts works on a shelf, or takes them off.
