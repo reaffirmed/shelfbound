@@ -347,7 +347,7 @@ struct ArrangeTabsView: View {
             Section {
                 ForEach(order) { tab in
                     Toggle(isOn: Binding(
-                        get: { !model.settings.hiddenTabs.contains(tab) },
+                        get: { !tab.canHide || !model.settings.hiddenTabs.contains(tab) },
                         set: { on in
                             var hidden = model.settings.hiddenTabs.filter { $0 != tab }
                             if !on { hidden.append(tab) }
@@ -356,7 +356,7 @@ struct ArrangeTabsView: View {
                     )) {
                         Label(tab.title, systemImage: tab.systemImage)
                     }
-                    .disabled(tab == .settings)
+                    .disabled(!tab.canHide)
                 }
                 .onMove { from, to in
                     var tabs = order
@@ -364,7 +364,7 @@ struct ArrangeTabsView: View {
                     model.settings.tabOrder = tabs
                 }
             } footer: {
-                Text("Drag to change the order. Settings can't be hidden, so everything stays reachable.")
+                Text("Drag to change the order. Library and Settings always show: links, widgets and notifications open works in the Library, and Settings keeps everything else reachable.")
             }
             Button("Reset to the usual order") {
                 model.settings.tabOrder = AppTab.allCases

@@ -297,11 +297,14 @@ extension AppTab: Codable, Identifiable {
         }
     }
 
-    /// The tabs in the person's order, without hidden ones. Settings always shows, so
-    /// nothing can be hidden for good.
+    /// Settings keeps everything reachable, and the Library is where links, widgets,
+    /// notifications and Siri open a work, so neither can be hidden.
+    var canHide: Bool { self != .settings && self != .library }
+
+    /// The tabs in the person's order, without hidden ones.
     static func arranged(order: [AppTab], hidden: Set<AppTab>) -> [AppTab] {
         var tabs: [AppTab] = []
         for tab in order + AppTab.allCases where !tabs.contains(tab) { tabs.append(tab) }
-        return tabs.filter { $0 == .settings || !hidden.contains($0) }
+        return tabs.filter { !$0.canHide || !hidden.contains($0) }
     }
 }
