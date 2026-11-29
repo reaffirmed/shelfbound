@@ -111,7 +111,10 @@ public enum LibrarySync {
         }
         if theirsChangedLater, let theirTrackers = theirs.trackers {
             // A tracker unlinked there after it changed here.
-            trackers = trackers.filter { theirTrackers[$0.key] != nil || (mine.trackers?[$0.key]?.updatedAt ?? .distantPast) > (theirs.changedAt ?? .distantPast) }
+            let unlinkedAt: Date = theirs.changedAt ?? .distantPast
+            trackers = trackers.filter { (id: String, link: TrackerLink) -> Bool in
+                theirTrackers[id] != nil || link.updatedAt > unlinkedAt
+            }
         }
         out.trackers = trackers.isEmpty ? nil : trackers
         out.changedAt = [mine.changedAt, theirs.changedAt].compactMap { $0 }.max()

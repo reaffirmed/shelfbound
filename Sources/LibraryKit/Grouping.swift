@@ -116,38 +116,55 @@ public enum LibraryLayout {
     public static func sorted(_ records: [WorkRecord], by sort: LibrarySort) -> [WorkRecord] {
         switch sort {
         case .recent:
-            records.sorted { ($0.lastReadAt ?? $0.addedAt ?? .distantPast) > ($1.lastReadAt ?? $1.addedAt ?? .distantPast) }
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                let x: Date = a.lastReadAt ?? a.addedAt ?? .distantPast
+                let y: Date = b.lastReadAt ?? b.addedAt ?? .distantPast
+                return x > y
+            }
         case .updated:
-            records.sorted {
-                $0.unreadNewCount != $1.unreadNewCount
-                    ? $0.unreadNewCount > $1.unreadNewCount
-                    : ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast)
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                if a.unreadNewCount != b.unreadNewCount { return a.unreadNewCount > b.unreadNewCount }
+                return (a.lastReadAt ?? .distantPast) > (b.lastReadAt ?? .distantPast)
             }
         case .title:
-            records.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            return records.sorted(by: titleOrder)
         case .added:
-            records.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                (a.addedAt ?? .distantPast) > (b.addedAt ?? .distantPast)
+            }
         case .latestChapter:
-            records.map { ($0, $0.latestChapterDate ?? .distantPast) }
-                .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.title.localizedCaseInsensitiveCompare($1.0.title) == .orderedAscending }
-                .map(\.0)
+            // Worked out once per record, since it scans the chapter list.
+            let dates: [String: Date] = Dictionary(records.map { ($0.id, $0.latestChapterDate ?? .distantPast) }, uniquingKeysWith: { a, _ in a })
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                let x = dates[a.id] ?? .distantPast, y = dates[b.id] ?? .distantPast
+                return x != y ? x > y : titleOrder(a, b)
+            }
         case .lastFound:
-            records.sorted {
-                let (a, b) = ($0.lastNewChapterAt ?? .distantPast, $1.lastNewChapterAt ?? .distantPast)
-                return a != b ? a > b : ($0.lastReadAt ?? .distantPast) > ($1.lastReadAt ?? .distantPast)
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                let x: Date = a.lastNewChapterAt ?? .distantPast
+                let y: Date = b.lastNewChapterAt ?? .distantPast
+                if x != y { return x > y }
+                return (a.lastReadAt ?? .distantPast) > (b.lastReadAt ?? .distantPast)
             }
         case .unreadCount:
-            records.map { ($0, $0.unreadCount) }
-                .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.title.localizedCaseInsensitiveCompare($1.0.title) == .orderedAscending }
-                .map(\.0)
+            let counts: [String: Int] = Dictionary(records.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                let x = counts[a.id] ?? 0, y = counts[b.id] ?? 0
+                return x != y ? x > y : titleOrder(a, b)
+            }
         case .author:
-            records.sorted {
-                let (a, b) = ($0.authors.first ?? "\u{10FFFF}", $1.authors.first ?? "\u{10FFFF}")
-                let order = a.localizedCaseInsensitiveCompare(b)
-                return order != .orderedSame ? order == .orderedAscending
-                    : $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            return records.sorted { (a: WorkRecord, b: WorkRecord) -> Bool in
+                // Works without an author go last.
+                let x: String = a.authors.first ?? "\u{10FFFF}"
+                let y: String = b.authors.first ?? "\u{10FFFF}"
+                let order = x.localizedCaseInsensitiveCompare(y)
+                return order != .orderedSame ? order == .orderedAscending : titleOrder(a, b)
             }
         }
+    }
+
+    static func titleOrder(_ a: WorkRecord, _ b: WorkRecord) -> Bool {
+        a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
     }
 
     /// "2 fics, 1 manga"
