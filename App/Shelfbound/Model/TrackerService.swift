@@ -51,6 +51,10 @@ final class TrackerService {
         config.timeoutIntervalForRequest = 20
         return URLSession(configuration: config)
     }()
+    /// The tracker a sign-in is under way for. A sign-in link that arrives at any other
+    /// time is ignored, so a web page or another app can't sign the person in to an
+    /// account of its choosing.
+    @ObservationIgnored private var signingIn: TrackerKind?
     /// Pushes waiting per work, so marking ten chapters read sends one update.
     @ObservationIgnored private var pending: [WorkKey: Task<Void, Never>] = [:]
 
@@ -85,11 +89,12 @@ final class TrackerService {
 
     /// A sign-in that came back through the app's link handler instead of the sign-in sheet.
     func finishSignIn(_ url: URL) async {
+        guard let signingIn, signingIn.rawValue == url.host?.lowercased() else { return }
         do {
-            switch url.host?.lowercased() {
-            case "anilist": try await finishAniList(url)
-            case "myanimelist": try await finishMAL(url, verifier: SecretStore.load("verifier", for: "tracker.myanimelist") ?? "")
-            default: break
+            switch signingIn {
+            case .anilist: try await finishAniList(url)
+            case .myanimelist: try await finishMAL(url, verifier: SecretStore.load("verifier", for: "tracker.myanimelist") ?? "")
+            case .mangaupdates: break
             }
         } catch {
             AppModel.shared.report(error)
@@ -98,6 +103,8 @@ final class TrackerService {
 
     func signIn(_ kind: TrackerKind) async throws {
         let settings = AppModel.shared.settings
+        signingIn = kind
+        defer { signingIn = nil }
         switch kind {
         case .anilist:
             let id = settings.aniListClientID.trimmingCharacters(in: .whitespaces)
