@@ -41,8 +41,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.shelfbound.Shelfbound
-        MARKETING_VERSION: "0.6.0"
-        CURRENT_PROJECT_VERSION: "18"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "19"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
@@ -50,6 +50,9 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Shelfbound
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.books
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Icons the person can switch to in Settings > Appearance.
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Dark AppIcon-Midnight AppIcon-Rose AppIcon-Paper"
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         # All four on iPad, which Split View and Slide Over require.
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
@@ -66,6 +69,12 @@ targets:
       path: Shelfbound/Resources/Info.plist
       properties:
         NSSupportsLiveActivities: true
+        NSFaceIDUsageDescription: Shelfbound uses Face ID to unlock the app when App Lock is on.
+        NSPhotoLibraryAddUsageDescription: Shelfbound saves pages and covers you choose to your photo library.
+        NSLocalNetworkUsageDescription: Shelfbound connects to Komga or Kavita servers on your network when you add one.
+        # Self-hosted servers (Komga, Kavita) are often plain HTTP on the home network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         # Only standard HTTPS and signature checks, which are exempt from export paperwork.
         ITSAppUsesNonExemptEncryption: false
         # "Open in Shelfbound" from Files, Mail and other apps copies the file in.
@@ -83,6 +92,14 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Owner
             LSItemContentTypes: [app.shelfbound.cbz]
+          - CFBundleTypeName: Comic book archive (RAR)
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [app.shelfbound.cbr]
+          - CFBundleTypeName: Tachiyomi or Mihon backup
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [app.shelfbound.tachibk]
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: app.shelfbound.cbz
             UTTypeDescription: Comic book archive
@@ -90,6 +107,17 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension: [cbz]
               public.mime-type: [application/vnd.comicbook+zip, application/x-cbz]
+          - UTTypeIdentifier: app.shelfbound.cbr
+            UTTypeDescription: Comic book archive (RAR)
+            UTTypeConformsTo: [public.data, public.archive]
+            UTTypeTagSpecification:
+              public.filename-extension: [cbr]
+              public.mime-type: [application/vnd.comicbook-rar, application/x-cbr]
+          - UTTypeIdentifier: app.shelfbound.tachibk
+            UTTypeDescription: Tachiyomi or Mihon backup
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [tachibk]
         CFBundleURLTypes:
           - CFBundleURLName: app.shelfbound.links
             CFBundleURLSchemes: [shelfbound]
@@ -112,8 +140,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.shelfbound.Shelfbound.Widgets
-        MARKETING_VERSION: "0.6.0"
-        CURRENT_PROJECT_VERSION: "18"
+        MARKETING_VERSION: "0.7.0"
+        CURRENT_PROJECT_VERSION: "19"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
