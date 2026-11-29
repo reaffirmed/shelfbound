@@ -23,33 +23,56 @@ final class RarArchiveTests: XCTestCase {
     /// A RAR 4 archive. `flags` are extra file-header flags (0x04 encrypted).
     private func rar4(_ files: [(name: String, data: [UInt8], method: UInt8, flags: Int)]) -> Data {
         var out: [UInt8] = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00]
-        out += [0, 0, 0x73] + le16(0) + le16(13) + [0, 0, 0, 0, 0, 0]
+        let main: [UInt8] = [0, 0, 0x73, 0, 0, 13, 0, 0, 0, 0, 0, 0, 0]
+        out += main
         for file in files {
             let name = Array(file.name.utf8)
-            var header: [UInt8] = [0, 0, 0x74] + le16(0x8000 | file.flags) + le16(32 + name.count)
-            header += le32(file.data.count) + le32(file.data.count) + [0] + le32(0) + le32(0) + [20, file.method]
-            header += le16(name.count) + le32(0x20) + name
-            out += header + file.data
+            var header: [UInt8] = [0, 0, 0x74]
+            header += le16(0x8000 | file.flags)
+            header += le16(32 + name.count)
+            header += le32(file.data.count) // packed size
+            header += le32(file.data.count) // unpacked size
+            header += [0] // host OS
+            header += le32(0) // file CRC
+            header += le32(0) // time
+            header += [20, file.method]
+            header += le16(name.count)
+            header += le32(0x20) // attributes
+            header += name
+            out += header
+            out += file.data
         }
-        out += [0, 0, 0x7B] + le16(0x4000) + le16(7)
+        let end: [UInt8] = [0, 0, 0x7B, 0x00, 0x40, 7, 0]
+        out += end
         return Data(out)
     }
 
     private func rar5Block(type: Int, flags: Int = 0, fields: [UInt8], data: [UInt8] = []) -> [UInt8] {
-        var header = vint(type) + vint(flags | (data.isEmpty ? 0 : 0x0002))
+        var header = vint(type)
+        header += vint(flags | (data.isEmpty ? 0 : 0x0002))
         if !data.isEmpty { header += vint(data.count) }
         header += fields
-        return [0, 0, 0, 0] + vint(header.count) + header + data
+        var block: [UInt8] = [0, 0, 0, 0]
+        block += vint(header.count)
+        block += header
+        block += data
+        return block
     }
 
     /// A RAR 5 archive. `method` 0 is stored.
     private func rar5(_ files: [(name: String, data: [UInt8], method: Int)], encrypted: Bool = false) -> Data {
         var out: [UInt8] = [0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00]
-        if encrypted { out += rar5Block(type: 4, fields: vint(0) + vint(0) + vint(15)) }
+        if encrypted { out += rar5Block(type: 4, fields: [0, 0, 15]) }
         out += rar5Block(type: 1, fields: vint(0))
         for file in files {
             let name = Array(file.name.utf8)
-            let fields = vint(0) + vint(file.data.count) + vint(0x20) + vint(file.method << 7) + vint(0) + vint(name.count) + name
+            var fields = vint(0) // file flags
+            fields += vint(file.data.count)
+            fields += vint(0x20) // attributes
+            fields += vint(file.method << 7)
+            fields += vint(0) // host OS
+            fields += vint(name.count)
+            fields += name
             out += rar5Block(type: 2, fields: fields, data: file.data)
         }
         out += rar5Block(type: 5, fields: vint(0))

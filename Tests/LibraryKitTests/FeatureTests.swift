@@ -3,7 +3,7 @@ import ShelfCore
 import XCTest
 @testable import LibraryKit
 
-private func record(_ id: String, chapters: [Chapter] = [], format: WorkFormat = .manga) -> WorkRecord {
+private func makeRecord(_ id: String, chapters: [Chapter] = [], format: WorkFormat = .manga) -> WorkRecord {
     var r = WorkRecord(key: WorkKey(sourceID: "src", workID: id), summary: WorkSummary(id: id, title: id.capitalized), format: format)
     r.inLibrary = true
     r.chapters = chapters
@@ -42,7 +42,7 @@ final class ChapterGroupTests: XCTestCase {
 
 final class FilterAndPolicyTests: XCTestCase {
     func testCompletedStatus() {
-        var r = record("done")
+        var r = makeRecord("done")
         var work = Work(id: "done", title: "Done")
         work.status = "Completed"
         r.work = work
@@ -58,12 +58,12 @@ final class FilterAndPolicyTests: XCTestCase {
 
     func testUpdateTargetsSkipRulesAndShelves() {
         var state = LibraryState()
-        var started = record("started", chapters: [Chapter(id: "1", title: "1", number: 1)])
+        var started = makeRecord("started", chapters: [Chapter(id: "1", title: "1", number: 1)])
         started.readChapterIDs = ["1"]
-        let fresh = record("fresh")
-        var skipped = record("skipped")
+        let fresh = makeRecord("fresh")
+        var skipped = makeRecord("skipped")
         skipped.skipUpdates = true
-        let shelved = record("shelved")
+        let shelved = makeRecord("shelved")
         for r in [started, fresh, skipped, shelved] { state.records[r.id] = r }
         let shelf = state.addShelf(named: "Paused")
         state.setShelf(shelf, contains: true, [shelved.key])
@@ -74,7 +74,7 @@ final class FilterAndPolicyTests: XCTestCase {
     }
 
     func testTriStateFilters() {
-        var a = record("a", chapters: [Chapter(id: "1", title: "1", number: 1)])
+        var a = makeRecord("a", chapters: [Chapter(id: "1", title: "1", number: 1)])
         a.trackers = ["anilist": TrackerLink(tracker: "anilist", remoteID: "5", title: "A")]
         var b = WorkRecord(key: WorkKey(sourceID: "other", workID: "b"), summary: WorkSummary(id: "b", title: "B"), format: .manga)
         b.inLibrary = true
@@ -107,12 +107,12 @@ final class FilterAndPolicyTests: XCTestCase {
     }
 
     func testNewSortsAndUpdateFeedDates() {
-        var a = record("a", chapters: [Chapter(id: "1", title: "1", number: 1)])
+        var a = makeRecord("a", chapters: [Chapter(id: "1", title: "1", number: 1)])
         let now = Date()
         UpdateChecker.apply([Chapter(id: "1", title: "1", number: 1), Chapter(id: "2", title: "2", number: 2)], to: &a, now: now)
         XCTAssertEqual(a.newChapterFoundAt?["2"], now)
         XCTAssertEqual(a.lastNewChapterAt, now)
-        let b = record("b")
+        let b = makeRecord("b")
         XCTAssertEqual(LibraryLayout.sorted([b, a], by: .lastFound).map(\.key.workID), ["a", "b"])
         XCTAssertEqual(LibraryLayout.sorted([b, a], by: .unreadCount).map(\.key.workID), ["a", "b"])
         var state = LibraryState()
@@ -122,7 +122,7 @@ final class FilterAndPolicyTests: XCTestCase {
     }
 
     func testTrackerProgressCountsReadInARow() {
-        var r = record("t", chapters: (1...5).map { Chapter(id: "\($0)", title: "\($0)", number: Double($0)) })
+        var r = makeRecord("t", chapters: (1...5).map { Chapter(id: "\($0)", title: "\($0)", number: Double($0)) })
         r.readChapterIDs = ["1", "2", "4"]
         XCTAssertEqual(TrackerProgress.chaptersRead(r), 2)
     }
@@ -151,7 +151,7 @@ final class BackupFormatTests: XCTestCase {
 
     func testRoundTripThroughTachiyomiBackup() throws {
         var state = LibraryState()
-        var r = record("hollow", chapters: (1...3).map { Chapter(id: "c\($0)", title: "Chapter \($0)", number: Double($0), group: "Team") })
+        var r = makeRecord("hollow", chapters: (1...3).map { Chapter(id: "c\($0)", title: "Chapter \($0)", number: Double($0), group: "Team") })
         r.readChapterIDs = ["c1", "c2"]
         r.note = "Reread arc 2"
         r.addedAt = Date(timeIntervalSince1970: 1_700_000_000)
@@ -191,7 +191,7 @@ final class BackupFormatTests: XCTestCase {
 
 final class SyncTests: XCTestCase {
     func testMergeKeepsAllReadingAndLatestPlace() {
-        var phone = record("w", chapters: (1...3).map { Chapter(id: "c\($0)", title: "\($0)", number: Double($0)) })
+        var phone = makeRecord("w", chapters: (1...3).map { Chapter(id: "c\($0)", title: "\($0)", number: Double($0)) })
         var tablet = phone
         phone.readChapterIDs = ["c1"]
         tablet.readChapterIDs = ["c2"]
@@ -245,7 +245,7 @@ final class SiteProgressTests: XCTestCase {
         var two = Chapter(id: "2", title: "Chapter 2", number: 2)
         two.lastPage = 7
         let three = Chapter(id: "3", title: "Chapter 3", number: 3)
-        var r = record("w", chapters: [one, two, three])
+        var r = makeRecord("w", chapters: [one, two, three])
         r.newChapterIDs = ["1", "3"]
 
         XCTAssertTrue(UpdateChecker.applySiteProgress(to: &r))
@@ -260,7 +260,7 @@ final class SiteProgressTests: XCTestCase {
     func testServerProgressKeepsAPlaceInAnUnreadChapter() {
         var two = Chapter(id: "2", title: "Chapter 2", number: 2)
         two.lastPage = 3
-        var r = record("w", chapters: [Chapter(id: "1", title: "Chapter 1", number: 1), two])
+        var r = makeRecord("w", chapters: [Chapter(id: "1", title: "Chapter 1", number: 1), two])
         r.position = ReadingPosition(chapterID: "1", chapterTitle: "Chapter 1", progress: 0.4)
         XCTAssertFalse(UpdateChecker.applySiteProgress(to: &r))
         XCTAssertEqual(r.position?.chapterID, "1")
