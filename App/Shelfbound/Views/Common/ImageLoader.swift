@@ -40,6 +40,10 @@ final class ImageLoader: @unchecked Sendable {
     /// Hosts whose pages load only from the browser (see `BrowserFetcher`).
     private var browserHosts: Set<String> = []
     private var hostSlots: [String: Int] = [:]
+    /// Headers and query items sent with every image from a host, such as a self-hosted
+    /// server's key.
+    private var hostHeaders: [String: [String: String]] = [:]
+    private var hostQuery: [String: [String: String]] = [:]
     /// Requests waiting for a free slot on a host. Pages on screen go before prefetches,
     /// so a fast scroll never leaves the page you're looking at stuck behind ones you passed.
     private var waiters: [String: HostQueue] = [:]
@@ -87,6 +91,32 @@ final class ImageLoader: @unchecked Sendable {
         config.requestCachePolicy = .returnCacheDataElseLoad
         config.httpMaximumConnectionsPerHost = perHost
         session = URLSession(configuration: config)
+    }
+
+    /// Sends `headers` with every image from `host` (nil stops). For self-hosted servers,
+    /// whose covers need the person's key; only that exact host gets them.
+    func setHeaders(_ headers: [String: String]?, query: [String: String]? = nil, forHost host: String) {
+        let host = host.lowercased()
+        lock.withLock {
+            hostHeaders[host] = (headers?.isEmpty ?? true) ? nil : headers
+            hostQuery[host] = (query?.isEmpty ?? true) ? nil : query
+        }
+    }
+
+    private func addHostHeaders(to request: inout URLRequest) {
+        guard let url = request.url, let host = url.host?.lowercased() else { return }
+        let (headers, query) = lock.withLock { (hostHeaders[host], hostQuery[host]) }
+        for (field, value) in headers ?? [:] where request.value(forHTTPHeaderField: field) == nil {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        if let query, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            var items = parts.queryItems ?? []
+            for (name, value) in query.sorted(by: { $0.key < $1.key }) where !items.contains(where: { $0.name == name }) {
+                items.append(URLQueryItem(name: name, value: value))
+            }
+            parts.queryItems = items
+            if let withKey = parts.url { request.url = withKey }
+        }
     }
 
     func cached(_ page: ImagePage, width: CGFloat, crop: Crop = .none) -> UIImage? {
@@ -165,6 +195,7 @@ final class ImageLoader: @unchecked Sendable {
         if page.url.isFileURL { return try Data(contentsOf: page.url) }
         var request = URLRequest(url: page.url)
         for (field, value) in page.headers ?? [:] { request.setValue(value, forHTTPHeaderField: field) }
+        addHostHeaders(to: &request)
         if let cached = session.configuration.urlCache?.cachedResponse(for: request)?.data { return cached }
         if let browserAgent = ClearanceStore.shared.userAgent(for: page.url) {
             request.setValue(browserAgent, forHTTPHeaderField: "User-Agent")
@@ -186,6 +217,7 @@ final class ImageLoader: @unchecked Sendable {
             defer { release(host) }
             var request = URLRequest(url: page.url)
             for (field, value) in page.headers ?? [:] { request.setValue(value, forHTTPHeaderField: field) }
+            addHostHeaders(to: &request)
             request.includeStoredCookies(from: session.configuration.httpCookieStorage ?? .shared)
             if let browserAgent = ClearanceStore.shared.userAgent(for: page.url) {
                 request.setValue(browserAgent, forHTTPHeaderField: "User-Agent")

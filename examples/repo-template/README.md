@@ -31,8 +31,10 @@ Publish `dist/` and give people the URL of the folder. The app pins your public 
 | `contentRating` | `safe`, `mature` or `explicit`. People choose the highest rating they see in Settings |
 | `languages`, `domains` | Languages, and every host the source contacts. `*.example.org` allows subdomains |
 | `rateLimit` | Optional. `{ "minIntervalMs": 3000 }` spaces requests further apart than the default one second |
-| `capabilities` | Optional. `filters` (has `getFilters`), `links` (has `resolveLink`), `listings` (has `getListings` and `getListing`), `account` (sign-in, see below), `discovery` (chapters live on other sites) |
+| `capabilities` | Optional. `filters` (has `getFilters`), `links` (has `resolveLink`), `listings` (has `getListings` and `getListing`), `account` (sign-in, see below), `discovery` (chapters live on other sites), `server` (a server the person runs, see below), `progress` (keeps reading progress in step with the site) |
 | `account` | With the `account` capability: `{ "loginURL": "https://example.org/login" }`, the site's own sign-in page on one of `domains` |
+| `server` | With the `server` capability: what the person fills in, see "Self-hosted servers" below |
+| `minAppVersion` | Optional. The oldest app that can install the source, like `0.7.0` |
 
 `main.js` sets `globalThis.source` to an object with these async functions:
 
@@ -74,6 +76,46 @@ The only API available is `host`:
 - `host.settings.get(key)` and `host.log(...)`. `host.settings.get("maxRating")` is the highest rating the person chose to see.
 
 There are no timers, files, `URL` class, or other network APIs. Use `encodeURIComponent` to build query strings.
+
+## Self-hosted servers
+
+A source for a server the person runs themselves (Komga and Kavita in the
+[extra repo](https://github.com/reaffirmed/shelfbound-sources-extra) are examples) has the `server`
+capability and may list no `domains`. The app asks for the fields in `server` when the source is
+first opened, keeps `secret` fields in the Keychain, and passes every value through
+`host.settings.get(fieldID)`. The `url` field arrives with its scheme and no trailing slash, and its
+host is the only one the source can reach. Local addresses (`http://192.168.1.20:25600`, `nas.local`)
+work.
+
+```json
+"capabilities": ["server", "progress"],
+"domains": [],
+"server": {
+  "help": "Where to find the API key.",
+  "fields": [
+    { "id": "url", "label": "Address", "type": "url", "placeholder": "http://192.168.1.20:25600", "required": true },
+    { "id": "apiKey", "label": "API key", "type": "secret", "required": true }
+  ],
+  "imageHeaders": { "X-API-Key": "{apiKey}" }
+}
+```
+
+`type` is `url`, `text` or `secret`; one `url` field is required. `imageHeaders` and `imageQuery`
+are added to covers and pages from the server when the app loads them (`{fieldID}` stands for the
+person's value), so a cover link doesn't have to carry a key.
+
+Server sources may add:
+
+| Function | Returns |
+| --- | --- |
+| `checkServer()` | A line about the server, like `"Connected as dana. 3 libraries."`, or throws why it can't connect. Runs from **Save and check connection** |
+| `setReadProgress(id, chapterId, page, pageCount, read)` | With the `progress` capability. `page` counts from 0 while the person reads (sent at most every few seconds), or is `null` when a chapter is marked read (`read` true) or unread |
+
+With `progress`, chapters from `getChapters` may carry `read` (the server has it as read) and
+`lastPage` (from 0, where the person stopped). The app marks those chapters read and continues from
+a part-read one when there's no place saved on the phone.
+
+Try a server source with `--set`: `npx shelf-repo run --set url=http://nas:25600 --set apiKey=… sources/komga search "" 1`.
 
 ## Sites with bot checks
 

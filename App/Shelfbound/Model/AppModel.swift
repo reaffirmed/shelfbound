@@ -104,6 +104,8 @@ final class AppModel {
     /// Places read in incognito: the reader keeps its place while it's open, but none of
     /// it reaches the library or history.
     @ObservationIgnored private var incognitoPositions: [WorkKey: ReadingPosition] = [:]
+    /// The page last sent to a server that keeps reading progress, per chapter.
+    @ObservationIgnored private var pushedPages: [String: Int] = [:]
     @ObservationIgnored private var readingLogSave: Task<Void, Never>?
     /// When the app last went to the background, for the app lock's delay.
     @ObservationIgnored var backgroundedAt: Date?
@@ -216,6 +218,7 @@ final class AppModel {
             await manager.start()
         }
         configureRateLimits()
+        for source in installed { registerImageHeaders(for: source.id) }
     }
 
     // MARK: - Repos
@@ -320,6 +323,7 @@ final class AppModel {
             sourceUpdates[entry.id] = nil
             installed = store?.installed() ?? []
             configureRateLimits()
+            registerImageHeaders(for: entry.id)
         } catch {
             report(error)
         }
@@ -441,9 +445,24 @@ final class AppModel {
         for (id, secret) in secrets where !secret.isEmpty { SecretStore.save(secret, id, for: sourceID) }
         save(serverValues, as: Keys.servers)
         restartRuntime(sourceID)
+        registerImageHeaders(for: sourceID)
+    }
+
+    /// Lets covers and pages from a server source's own address carry its key.
+    private func registerImageHeaders(for sourceID: String) {
+        guard let host = serverHost(for: sourceID), let server = manifest(for: sourceID)?.server else { return }
+        let values = runtimeSettings(for: sourceID)
+        ImageLoader.shared.setHeaders(server.filledImageHeaders(values), query: server.filledImageQuery(values), forHost: host)
+    }
+
+    private func serverHost(for sourceID: String) -> String? {
+        guard let field = manifest(for: sourceID)?.server?.addressField,
+              let address = serverValues[sourceID]?[field.id] else { return nil }
+        return ServerConfig.host(of: address)
     }
 
     func forgetServer(_ sourceID: String) {
+        if let host = serverHost(for: sourceID) { ImageLoader.shared.setHeaders(nil, forHost: host) }
         serverValues[sourceID] = nil
         if let server = manifest(for: sourceID)?.server {
             for field in server.fields where field.type == .secret { SecretStore.delete(field.id, for: sourceID) }
@@ -862,7 +881,23 @@ final class AppModel {
         guard !livePositions.isEmpty else { return }
         let pending = livePositions
         livePositions = [:]
-        for (key, position) in pending { library.savePosition(position, for: key) }
+        for (key, position) in pending {
+            library.savePosition(position, for: key)
+            pushPageProgress(position, for: key)
+        }
+    }
+
+    /// Tells a server that keeps reading progress (Komga, Kavita) which page the person is
+    /// on, at most every few seconds, so another reader picks up from there.
+    private func pushPageProgress(_ position: ReadingPosition, for key: WorkKey) {
+        guard let page = position.page, !settings.incognito, manifest(for: key.sourceID)?.has(.progress) == true,
+              library[key]?.isRead(position.chapterID) != true else { return }
+        let id = key.id + "#" + position.chapterID
+        guard pushedPages[id] != page, let runtime = try? runtime(for: key.sourceID) else { return }
+        pushedPages[id] = page
+        Task {
+            try? await runtime.setReadProgress(workID: key.workID, chapterID: position.chapterID, page: page, pageCount: nil, read: false)
+        }
     }
 
     func markRead(_ chapterID: String, in key: WorkKey, _ read: Bool = true) {

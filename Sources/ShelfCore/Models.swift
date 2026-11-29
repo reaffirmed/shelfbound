@@ -94,6 +94,14 @@ public struct ServerConfig: Codable, Sendable, Hashable {
     /// A line above the fields, like where to find an API key.
     public var help: String?
 
+    /// Headers the app sends with images from the server (covers, pages), with `{fieldID}`
+    /// standing for what the person typed, like `{ "X-API-Key": "{apiKey}" }`.
+    public var imageHeaders: [String: String]?
+    /// Query items the app adds to image links from the server, the same way, for servers
+    /// whose image links take the key in the address (`{ "apiKey": "{apiKey}" }`). They're
+    /// added when the image is fetched, so the key isn't saved with the link.
+    public var imageQuery: [String: String]?
+
     public struct Field: Codable, Sendable, Hashable, Identifiable {
         public enum Kind: String, Codable, Sendable { case url, text, secret }
         public var id: String
@@ -111,9 +119,36 @@ public struct ServerConfig: Codable, Sendable, Hashable {
         }
     }
 
-    public init(fields: [Field], help: String? = nil) {
+    public init(fields: [Field], help: String? = nil, imageHeaders: [String: String]? = nil, imageQuery: [String: String]? = nil) {
         self.fields = fields
         self.help = help
+        self.imageHeaders = imageHeaders
+        self.imageQuery = imageQuery
+    }
+
+    /// `imageHeaders` with the person's values filled in. A header whose field is empty is left out.
+    public func filledImageHeaders(_ values: [String: String]) -> [String: String] {
+        (imageHeaders ?? [:]).compactMapValues { Self.fill($0, with: values) }
+    }
+
+    /// `imageQuery` with the person's values filled in, the same way.
+    public func filledImageQuery(_ values: [String: String]) -> [String: String] {
+        (imageQuery ?? [:]).compactMapValues { Self.fill($0, with: values) }
+    }
+
+    /// Replaces each `{id}` in `template` with `values[id]`. Nil when one is missing or empty.
+    public static func fill(_ template: String, with values: [String: String]) -> String? {
+        var out = ""
+        var rest = Substring(template)
+        while let open = rest.firstIndex(of: "{") {
+            out += rest[..<open]
+            guard let close = rest[open...].firstIndex(of: "}") else { return nil }
+            let id = String(rest[rest.index(after: open)..<close])
+            guard let value = values[id], !value.isEmpty else { return nil }
+            out += value
+            rest = rest[rest.index(after: close)...]
+        }
+        return out + rest
     }
 
     /// The field holding the server's address: the first `url` field.

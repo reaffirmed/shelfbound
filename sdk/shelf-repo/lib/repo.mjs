@@ -7,7 +7,9 @@ const KINDS = ["text", "images"];
 const RATINGS = ["safe", "mature", "explicit"];
 const ID_RE = /^[a-z0-9]+(\.[a-z0-9-]+)+$/;
 const FORMATS = { text: ["fic", "novel"], images: ["manga", "manhwa", "manhua", "comic"] };
-const CAPABILITIES = ["filters", "links", "discovery", "listings", "account"];
+const CAPABILITIES = ["filters", "links", "discovery", "listings", "account", "server", "progress"];
+const SERVER_FIELD_TYPES = ["url", "text", "secret"];
+const FIELD_ID_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 export function generateKeys() {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -31,7 +33,9 @@ export function validateManifest(m, where) {
   need("kind", KINDS.includes(m.kind), `must be one of ${KINDS.join(", ")}`);
   need("contentRating", RATINGS.includes(m.contentRating), `must be one of ${RATINGS.join(", ")}`);
   need("languages", Array.isArray(m.languages) && m.languages.length > 0, "must list at least one language");
-  need("domains", Array.isArray(m.domains) && m.domains.length > 0 && m.domains.every((d) => typeof d === "string" && !d.includes("/")),
+  // A server source reaches the address the person types, so it may list no domains.
+  const isServer = (m.capabilities ?? []).includes("server");
+  need("domains", Array.isArray(m.domains) && (m.domains.length > 0 || isServer) && m.domains.every((d) => typeof d === "string" && !d.includes("/")),
     "must list host names the source contacts, like example.org or *.example.org");
   if (m.format !== undefined) {
     const allowed = FORMATS[m.kind] ?? [];
@@ -52,6 +56,35 @@ export function validateManifest(m, where) {
     need("account.loginURL", typeof login === "string" && login.startsWith("https://") && host &&
       (m.domains ?? []).some((d) => (d.startsWith("*.") ? host === d.slice(2) || host.endsWith("." + d.slice(2)) : host === d)),
       "must be an https sign-in page on one of the source's domains");
+  }
+  if (isServer) errors.push(...validateServer(m.server, where));
+  return errors;
+}
+
+/** The `server` block of a source with the "server" capability. */
+function validateServer(server, where) {
+  const errors = [];
+  const need = (k, ok, msg) => { if (!ok) errors.push(`${where}: server.${k} ${msg}`); };
+  const fields = server?.fields;
+  need("fields", Array.isArray(fields) && fields.length > 0, "must list what the person fills in");
+  if (!Array.isArray(fields)) return errors;
+  const ids = new Set();
+  fields.forEach((f, i) => {
+    need(`fields[${i}].id`, typeof f?.id === "string" && FIELD_ID_RE.test(f.id) && !ids.has(f.id) && !["maxRating", "account"].includes(f.id),
+      "must be a unique name of letters, digits and _ (not maxRating or account)");
+    ids.add(f?.id);
+    need(`fields[${i}].label`, typeof f?.label === "string" && f.label.length > 0, "is required");
+    need(`fields[${i}].type`, SERVER_FIELD_TYPES.includes(f?.type), `must be one of ${SERVER_FIELD_TYPES.join(", ")}`);
+  });
+  need("fields", fields.some((f) => f?.type === "url"), "needs a url field for the server's address");
+  if (server.help !== undefined) need("help", typeof server.help === "string", "must be text");
+  // Headers or query items the app adds to the server's images, with {fieldID} for the person's values.
+  for (const key of ["imageHeaders", "imageQuery"]) {
+    const map = server[key];
+    if (map === undefined) continue;
+    const ok = map && typeof map === "object" && !Array.isArray(map) && Object.values(map).every((v) =>
+      typeof v === "string" && [...v.matchAll(/\{([^}]*)\}/g)].every((match) => ids.has(match[1])));
+    need(key, ok, "must map names to text, with {fieldID} for the person's values");
   }
   return errors;
 }

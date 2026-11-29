@@ -1,5 +1,6 @@
 import DownloadKit
 import LibraryKit
+import RepoKit
 import ShelfCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -321,70 +322,17 @@ struct InstalledSourcesView: View {
     @Environment(AppModel.self) private var model
     @State private var updatingAll = false
 
+    private var pinned: [InstalledSource] {
+        model.settings.pinnedSources.compactMap { id in model.installed.first { $0.id == id } }
+    }
+
     var body: some View {
         List {
-            if model.sourceUpdates.count > 0 {
-                Section {
-                    Button {
-                        Task {
-                            updatingAll = true
-                            await model.updateAllSources()
-                            updatingAll = false
-                        }
-                    } label: {
-                        HStack {
-                            Label(model.sourceUpdates.count == 1 ? "Install 1 update" : "Install \(model.sourceUpdates.count) updates",
-                                  systemImage: "arrow.down.circle")
-                            Spacer()
-                            if updatingAll { ProgressView() }
-                        }
-                    }
-                    .disabled(updatingAll)
-                }
-            }
-            let pinned = model.settings.pinnedSources.compactMap { id in model.installed.first { $0.id == id } }
-            if !pinned.isEmpty {
-                Section {
-                    ForEach(pinned) { source in
-                        Label(source.manifest.name, systemImage: "pin.fill")
-                    }
-                    .onMove { from, to in model.settings.pinnedSources.move(fromOffsets: from, toOffset: to) }
-                    .onDelete { offsets in offsets.map { pinned[$0].id }.forEach { model.togglePin($0) } }
-                } header: {
-                    Text("Pinned")
-                } footer: {
-                    Text("Pinned sources come first in Discover, Search and searches across sources. Drag to change their order.")
-                }
-            }
+            if !model.sourceUpdates.isEmpty { updatesSection }
+            if !pinned.isEmpty { pinnedSection }
             Section {
                 ForEach(model.installed) { source in
-                    HStack(spacing: 12) {
-                        SourceIcon(name: source.manifest.name, size: 32)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source.manifest.name)
-                            Text("v\(source.manifest.version) · \(source.manifest.contentRating.rawValue.capitalized) · \(source.repoURL.host ?? "")")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if source.manifest.has(.links) {
-                                Text("Reads chapter links from \(source.manifest.domains.joined(separator: ", "))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        if source.manifest.server != nil {
-                            NavigationLink { ServerSettingsView(source: source) } label: {
-                                Image(systemName: "server.rack")
-                            }
-                            .fixedSize()
-                            .accessibilityLabel("Server settings for \(source.manifest.name)")
-                        }
-                    }
-                    .swipeActions(edge: .leading) {
-                        Button { model.togglePin(source.id) } label: {
-                            Label(model.isPinned(source.id) ? "Unpin" : "Pin", systemImage: model.isPinned(source.id) ? "pin.slash" : "pin")
-                        }
-                        .tint(.orange)
-                    }
-                    .contextMenu { SourceActions(source: source, openServer: nil) }
+                    SourceRow(source: source)
                 }
                 .onDelete { offsets in offsets.map { model.installed[$0].id }.forEach { model.uninstall($0) } }
             } header: {
@@ -397,5 +345,85 @@ struct InstalledSourcesView: View {
         }
         .navigationTitle("Installed sources")
         .toolbar { EditButton() }
+    }
+
+    private var updatesSection: some View {
+        Section {
+            Button {
+                Task {
+                    updatingAll = true
+                    await model.updateAllSources()
+                    updatingAll = false
+                }
+            } label: {
+                HStack {
+                    Label(updatesTitle, systemImage: "arrow.down.circle")
+                    Spacer()
+                    if updatingAll { ProgressView() }
+                }
+            }
+            .disabled(updatingAll)
+        }
+    }
+
+    private var updatesTitle: String {
+        let count = model.sourceUpdates.count
+        return count == 1 ? "Install 1 update" : "Install \(count) updates"
+    }
+
+    private var pinnedSection: some View {
+        let list = pinned
+        return Section {
+            ForEach(list) { source in
+                Label(source.manifest.name, systemImage: "pin.fill")
+            }
+            .onMove { from, to in model.settings.pinnedSources.move(fromOffsets: from, toOffset: to) }
+            .onDelete { offsets in offsets.map { list[$0].id }.forEach { model.togglePin($0) } }
+        } header: {
+            Text("Pinned")
+        } footer: {
+            Text("Pinned sources come first in Discover, Search and searches across sources. Drag to change their order.")
+        }
+    }
+}
+
+/// One installed source: its version, rating and repo, with pin and server settings.
+@MainActor
+private struct SourceRow: View {
+    @Environment(AppModel.self) private var model
+    let source: InstalledSource
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SourceIcon(name: source.manifest.name, size: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(source.manifest.name)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                if source.manifest.has(.links) {
+                    Text("Reads chapter links from " + source.manifest.domains.joined(separator: ", "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if source.manifest.server != nil {
+                NavigationLink { ServerSettingsView(source: source) } label: {
+                    Image(systemName: "server.rack")
+                }
+                .fixedSize()
+                .accessibilityLabel("Server settings for " + source.manifest.name)
+            }
+        }
+        .swipeActions(edge: .leading) {
+            Button { model.togglePin(source.id) } label: {
+                Label(model.isPinned(source.id) ? "Unpin" : "Pin", systemImage: model.isPinned(source.id) ? "pin.slash" : "pin")
+            }
+            .tint(.orange)
+        }
+        .contextMenu { SourceActions(source: source) }
+    }
+
+    private var detail: String {
+        let m = source.manifest
+        return "v\(m.version) · \(m.contentRating.rawValue.capitalized) · \(source.repoURL.host ?? "")"
     }
 }

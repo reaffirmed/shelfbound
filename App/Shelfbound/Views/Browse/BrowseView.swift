@@ -101,26 +101,21 @@ struct BrowseView: View {
                 Button("Cancel", role: .cancel) { renaming = nil }
             }
             .task(id: model.searchableSources.map(\.id)) { if mode == .discover { await loadDiscover() } }
-            .navigationDestination(for: InstalledSource.self) { SourceSearchView(source: $0) }
-            .navigationDestination(for: SourceQueryRoute.self) { SourceSearchView(source: $0.source, initialQuery: $0.query) }
-            .navigationDestination(for: ServerRoute.self) { ServerSettingsView(source: $0.source) }
-            .onChange(of: model.pendingSearch, initial: true) { _, pending in
-                guard mode == .search, let pending else { return }
-                model.pendingSearch = nil
-                path = NavigationPath()
-                if let id = pending.sourceID, let source = model.searchableSources.first(where: { $0.id == id }) {
-                    path.append(SourceQueryRoute(source: source, query: pending.query))
-                } else {
-                    query = pending.query
-                    Task { await searchAll() }
-                }
-            }
-            .navigationDestination(for: SavedRepo.self) { RepoDetailView(repo: $0) }
-            .navigationDestination(for: WorkRoute.self) { WorkDetailView(route: $0) }
-            .navigationDestination(for: ListingRoute.self) { ListingView(route: $0) }
-            .navigationDestination(for: SavedSearchRoute.self) {
-                SourceSearchView(source: $0.source, initialValues: $0.filters, title: $0.name, initialQuery: $0.query, savedID: $0.id)
-            }
+            .onChange(of: model.pendingSearch, initial: true) { _, pending in openPendingSearch(pending) }
+            .modifier(BrowseDestinations())
+        }
+    }
+
+    /// A search a `shelfbound://search` link asked for: in one source when it names one.
+    private func openPendingSearch(_ pending: PendingSearch?) {
+        guard mode == .search, let pending else { return }
+        model.pendingSearch = nil
+        path = NavigationPath()
+        if let id = pending.sourceID, let source = model.searchableSources.first(where: { $0.id == id }) {
+            path.append(SourceQueryRoute(source: source, query: pending.query))
+        } else {
+            query = pending.query
+            Task { await searchAll() }
         }
     }
 
@@ -1284,5 +1279,21 @@ enum GenreMatch {
             }
         }
         return row[b.count]
+    }
+}
+
+/// Where rows in Discover and Search lead.
+private struct BrowseDestinations: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .navigationDestination(for: InstalledSource.self) { SourceSearchView(source: $0) }
+            .navigationDestination(for: SourceQueryRoute.self) { SourceSearchView(source: $0.source, initialQuery: $0.query) }
+            .navigationDestination(for: ServerRoute.self) { ServerSettingsView(source: $0.source) }
+            .navigationDestination(for: SavedRepo.self) { RepoDetailView(repo: $0) }
+            .navigationDestination(for: WorkRoute.self) { WorkDetailView(route: $0) }
+            .navigationDestination(for: ListingRoute.self) { ListingView(route: $0) }
+            .navigationDestination(for: SavedSearchRoute.self) {
+                SourceSearchView(source: $0.source, initialValues: $0.filters, title: $0.name, initialQuery: $0.query, savedID: $0.id)
+            }
     }
 }
