@@ -377,7 +377,13 @@ struct InstalledSourcesView: View {
             ForEach(list) { source in
                 Label(source.manifest.name, systemImage: "pin.fill")
             }
-            .onMove { from, to in model.settings.pinnedSources.move(fromOffsets: from, toOffset: to) }
+            .onMove { from, to in
+                // The rows are the pinned sources still installed, so move those and keep
+                // any other saved pins after them.
+                var ids = list.map(\.id)
+                ids.move(fromOffsets: from, toOffset: to)
+                model.settings.pinnedSources = ids + model.settings.pinnedSources.filter { !ids.contains($0) }
+            }
             .onDelete { offsets in offsets.map { list[$0].id }.forEach { model.togglePin($0) } }
         } header: {
             Text("Pinned")

@@ -366,6 +366,8 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+        // Back from a full-screen sheet: pages go on turning by themselves.
+        if autoTurnTimer == nil, options.autoTurn > 0, !chapterID.isEmpty { scheduleAutoTurn() }
     }
 
     override var keyCommands: [UIKeyCommand]? {

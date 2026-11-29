@@ -213,7 +213,7 @@ struct ReaderQuickActions: View {
                     button(for: action).frame(maxWidth: .infinity)
                 }
             }
-            .font(.system(size: 17))
+            .font(.body)
         }
     }
 
@@ -273,7 +273,7 @@ struct ReaderQuickActions: View {
     }
 
     private func icon(_ action: ReaderQuickAction, systemImage: String? = nil) -> some View {
-        Image(systemName: systemImage ?? action.systemImage).frame(minWidth: 44, minHeight: 36)
+        Image(systemName: systemImage ?? action.systemImage).frame(minWidth: 44, minHeight: 44)
     }
 
     private func announce(_ message: String) {

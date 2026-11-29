@@ -14,6 +14,9 @@ import UniformTypeIdentifiers
 @MainActor
 struct ReaderSettingsView: View {
     @Environment(AppModel.self) private var model
+    /// Listed once: asking the system for its voices is slow, and this screen redraws
+    /// with every slider step.
+    @State private var voices = ReadAloud.voices()
 
     var body: some View {
         @Bindable var model = model
@@ -124,7 +127,7 @@ struct ReaderSettingsView: View {
                 }
                 Picker("Voice", selection: $model.settings.speechVoice) {
                     Text("For the text's language").tag(String?.none)
-                    ForEach(ReadAloud.voices(), id: \.identifier) { voice in
+                    ForEach(voices, id: \.identifier) { voice in
                         Text(voice.name).tag(Optional(voice.identifier))
                     }
                 }
@@ -925,10 +928,8 @@ struct AppScreenView: View {
 /// A Tachiyomi or Mihon backup opened from Files: shows what's in it, then imports.
 @MainActor
 struct BackupFileImportView: View {
-    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let file: URL
-    @State private var loaded = false
 
     var body: some View {
         ImportView(preloaded: file)

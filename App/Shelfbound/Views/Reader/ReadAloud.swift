@@ -81,6 +81,8 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func speakCurrent() {
+        // A block with nothing to say (a picture, a divider) is passed over.
+        while index < blocks.count, blocks[index].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { index += 1 }
         guard index < blocks.count else {
             finishChapter()
             return
@@ -118,6 +120,16 @@ final class ReadAloud: NSObject, AVSpeechSynthesizerDelegate {
             self.index += 1
             self.speakCurrent()
         }
+    }
+
+    // A phone call or another app's audio pauses speech without the buttons being
+    // touched: keep them showing what's true.
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) {
+        Task { @MainActor in if self.isSpeaking { self.isPaused = true } }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didContinue utterance: AVSpeechUtterance) {
+        Task { @MainActor in if self.isSpeaking { self.isPaused = false } }
     }
 
     /// The voices for a language, for Settings > Reader.

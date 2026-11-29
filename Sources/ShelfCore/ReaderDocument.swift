@@ -379,7 +379,9 @@ public enum ReaderDocument {
         speaking.style.borderRadius = "6px";
         const r = speaking.getBoundingClientRect();
         if (follow && (r.top < 0 || r.bottom > window.innerHeight)) {
-          window.scrollBy({ top: r.top - window.innerHeight * 0.2, behavior: "smooth" });
+          // Reduce Motion: jump to the block instead of gliding.
+          const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          window.scrollBy({ top: r.top - window.innerHeight * 0.2, behavior: calm ? "auto" : "smooth" });
         }
       };
     })();

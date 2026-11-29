@@ -129,6 +129,8 @@ struct LockScreen: View {
     @State private var authenticating = false
 
     var body: some View {
+        // Asked once here, not each second inside the countdown below.
+        let method = AppLock.methodName
         ZStack {
             Rectangle().fill(.background).ignoresSafeArea()
             VStack(spacing: 18) {
@@ -144,7 +146,7 @@ struct LockScreen: View {
                         Button {
                             Task { await unlock() }
                         } label: {
-                            Label("Unlock with \(AppLock.methodName)", systemImage: AppLock.methodName == "Touch ID" ? "touchid" : "faceid")
+                            Label("Unlock with \(method)", systemImage: Self.symbol(for: method))
                                 .frame(minWidth: 220, minHeight: 44)
                         }
                         .buttonStyle(.borderedProminent)
@@ -165,6 +167,15 @@ struct LockScreen: View {
         .task { if UIApplication.shared.applicationState == .active { await unlock() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await unlock() }
+        }
+    }
+
+    private static func symbol(for method: String) -> String {
+        switch method {
+        case "Touch ID": "touchid"
+        case "Optic ID": "opticid"
+        case "Passcode": "lock.open"
+        default: "faceid"
         }
     }
 

@@ -370,7 +370,9 @@ final class AppModel {
 
     /// Pinned sources first, in the person's order, then the rest as they were.
     func pinnedFirst(_ sources: [InstalledSource]) -> [InstalledSource] {
-        let order = Dictionary(uniqueKeysWithValues: settings.pinnedSources.enumerated().map { ($1, $0) })
+        guard !settings.pinnedSources.isEmpty else { return sources }
+        // Settings from a backup or another device can repeat an ID; the first place counts.
+        let order = Dictionary(settings.pinnedSources.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         return sources.enumerated().sorted { a, b in
             switch (order[a.element.id], order[b.element.id]) {
             case let (x?, y?): x < y
@@ -688,7 +690,6 @@ final class AppModel {
         listingCache = listingCache.filter { !$0.key.hasPrefix(sourceID + "/") }
     }
 
-    /// Installed sources the content filter allows, without link-only helpers.
     /// Installed sources the rating setting allows, pinned ones first.
     var visibleSources: [InstalledSource] {
         pinnedFirst(installed.filter { $0.manifest.contentRating <= settings.maxRating })
