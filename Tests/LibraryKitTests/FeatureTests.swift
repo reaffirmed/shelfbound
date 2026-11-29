@@ -237,3 +237,32 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(ReadingLog.combined([log, log]).days.values.reduce(0) { $0 + $1.chapters }, 6)
     }
 }
+
+final class SiteProgressTests: XCTestCase {
+    func testServerProgressMarksReadAndSetsPlace() {
+        var one = Chapter(id: "1", title: "Chapter 1", number: 1)
+        one.read = true
+        var two = Chapter(id: "2", title: "Chapter 2", number: 2)
+        two.lastPage = 7
+        let three = Chapter(id: "3", title: "Chapter 3", number: 3)
+        var r = record("w", chapters: [one, two, three])
+        r.newChapterIDs = ["1", "3"]
+
+        XCTAssertTrue(UpdateChecker.applySiteProgress(to: &r))
+        XCTAssertEqual(r.readChapterIDs, ["1"])
+        XCTAssertEqual(r.newChapterIDs, ["3"])
+        XCTAssertEqual(r.position?.chapterID, "2")
+        XCTAssertEqual(r.position?.page, 7)
+        // Nothing new the second time.
+        XCTAssertFalse(UpdateChecker.applySiteProgress(to: &r))
+    }
+
+    func testServerProgressKeepsAPlaceInAnUnreadChapter() {
+        var two = Chapter(id: "2", title: "Chapter 2", number: 2)
+        two.lastPage = 3
+        var r = record("w", chapters: [Chapter(id: "1", title: "Chapter 1", number: 1), two])
+        r.position = ReadingPosition(chapterID: "1", chapterTitle: "Chapter 1", progress: 0.4)
+        XCTAssertFalse(UpdateChecker.applySiteProgress(to: &r))
+        XCTAssertEqual(r.position?.chapterID, "1")
+    }
+}

@@ -3,7 +3,7 @@ import ShelfCore
 import SwiftUI
 
 extension View {
-    /// The Files picker for EPUB, PDF and CBZ, importing whatever the person picks.
+    /// The Files picker for EPUB, PDF, CBZ and CBR, importing whatever the person picks.
     func localFileImporter(isPresented: Binding<Bool>, model: AppModel) -> some View {
         fileImporter(isPresented: isPresented, allowedContentTypes: LocalFileTypes.all, allowsMultipleSelection: true) { result in
             switch result {

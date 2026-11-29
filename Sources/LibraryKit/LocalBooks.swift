@@ -4,7 +4,7 @@ import FoundationXML
 #endif
 import ShelfCore
 
-/// Books and comics the person imports from their own files: EPUB, PDF and CBZ.
+/// Books and comics the person imports from their own files: EPUB, PDF, CBZ and CBR.
 /// They live in the library like any other work, under a built-in source that needs
 /// no repo and no network. This file holds the parts that don't need UIKit or a zip
 /// reader, so they can be tested on their own; the app does the unzipping and rendering.
@@ -15,13 +15,14 @@ public enum LocalBooks {
     public static let sourceName = "Your files"
 
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        case epub, pdf, cbz
+        case epub, pdf, cbz, cbr
 
         public init?(filename: String) {
             switch (filename as NSString).pathExtension.lowercased() {
             case "epub": self = .epub
             case "pdf": self = .pdf
             case "cbz", "zip": self = .cbz
+            case "cbr", "rar": self = .cbr
             default: return nil
             }
         }
@@ -31,6 +32,7 @@ public enum LocalBooks {
             case .epub: "EPUB"
             case .pdf: "PDF"
             case .cbz: "CBZ"
+            case .cbr: "CBR"
             }
         }
     }

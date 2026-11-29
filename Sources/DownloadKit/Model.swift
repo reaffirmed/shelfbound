@@ -196,7 +196,12 @@ public struct StoredChapter: Codable, Sendable, Hashable {
 /// What the UI shows: the queue, what's on disk and how much space it takes.
 public struct DownloadSnapshot: Sendable, Hashable {
     public var jobs: [DownloadJob] = []
-    public var downloaded: [String: DownloadedChapter] = [:]
+    public var downloaded: [String: DownloadedChapter] = [:] {
+        didSet { downloadedWorks = Set(downloaded.values.map(\.ref.work)) }
+    }
+    /// Works with at least one chapter on the device, kept with `downloaded` so the
+    /// library can badge and filter tiles without scanning every download per tile.
+    public private(set) var downloadedWorks: Set<WorkKey> = []
     public var paused = false
     public var overLimit = false
     /// Hosts waiting for the person to pass a bot check in the browser. Their downloads
@@ -218,6 +223,8 @@ public struct DownloadSnapshot: Sendable, Hashable {
 
     public func isDownloaded(_ ref: ChapterRef) -> Bool { downloaded[ref.id] != nil }
     public func job(for ref: ChapterRef) -> DownloadJob? { jobs.first { $0.id == ref.id } }
+
+    public func hasDownloads(_ work: WorkKey) -> Bool { downloadedWorks.contains(work) }
 
     public func chapters(of work: WorkKey) -> [DownloadedChapter] {
         downloaded.values.filter { $0.ref.work == work }

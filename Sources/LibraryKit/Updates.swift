@@ -64,6 +64,28 @@ public enum UpdateChecker {
     /// Only chapters after the last one already known count as new, plus at most a few
     /// that slot in earlier (an extra like 12.5). Many unknown chapters before the last
     /// known one mean the source is filling back in a list it cut short, not new releases.
+    /// Reading progress a self-hosted server keeps ("progress" sources): chapters it has as
+    /// read are read here too, and a chapter part-way through on the server becomes the
+    /// place to continue when there's no place here yet. Returns whether anything changed.
+    @discardableResult
+    public static func applySiteProgress(to record: inout WorkRecord, now: Date = Date()) -> Bool {
+        let readThere = Set(record.chapters.filter { $0.read == true }.map(\.id))
+        var changed = false
+        if !readThere.isSubset(of: record.readChapterIDs) {
+            record.readChapterIDs.formUnion(readThere)
+            record.newChapterIDs.removeAll { readThere.contains($0) }
+            changed = true
+        }
+        let placeIsDone = record.position.map { record.readChapterIDs.contains($0.chapterID) } ?? true
+        if placeIsDone,
+           let partway = record.readingOrder.first(where: { ($0.lastPage ?? 0) > 0 && $0.read != true && !record.readChapterIDs.contains($0.id) }),
+           record.position?.chapterID != partway.id {
+            record.position = ReadingPosition(chapterID: partway.id, chapterTitle: partway.title, progress: 0, page: partway.lastPage, updatedAt: now)
+            changed = true
+        }
+        return changed
+    }
+
     @discardableResult
     public static func apply(_ fetched: [Chapter], to record: inout WorkRecord, now: Date = Date()) -> [Chapter] {
         if suspiciousList(fetched, replacing: record.chapters) != nil { return [] }

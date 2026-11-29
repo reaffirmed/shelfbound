@@ -148,7 +148,7 @@ struct WorkDetailView: View {
             // Offline with downloads still works from what's saved.
             self.error = record?.chapters.isEmpty == false ? "Showing saved info. \(error.readable)" : error.readable
             // Opening a work is the person's own action, so ask for the site's check right away.
-            if let request = error.verification { verifying = request }
+            if let request = model.verificationToShow(for: error) { verifying = request }
         }
     }
 
@@ -310,7 +310,7 @@ struct WorkDetailView: View {
             try await model.setWorkState(key, action, value)
         } catch {
             self.error = error.readable
-            if let request = error.verification { verifying = request }
+            if let request = model.verificationToShow(for: error) { verifying = request }
         }
     }
 

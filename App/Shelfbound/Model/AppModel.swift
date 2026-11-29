@@ -134,7 +134,7 @@ final class AppModel {
     @ObservationIgnored private let saveQueue = DispatchQueue(label: "app.shelfbound.library-save", qos: .utility)
     @ObservationIgnored private let resolverBox: ResolverBox
     @ObservationIgnored private let widgets = WidgetBridge()
-    /// EPUB, PDF and CBZ files the person imported.
+    /// EPUB, PDF, CBZ and CBR files the person imported.
     @ObservationIgnored let localFiles: LocalFiles?
     /// Files being imported right now, for the progress banner.
     private(set) var importingFiles: [String] = []
@@ -652,8 +652,9 @@ final class AppModel {
     }
 
     /// Installed sources the content filter allows, without link-only helpers.
+    /// Installed sources the rating setting allows, pinned ones first.
     var visibleSources: [InstalledSource] {
-        installed.filter { $0.manifest.contentRating <= settings.maxRating }
+        pinnedFirst(installed.filter { $0.manifest.contentRating <= settings.maxRating })
     }
 
     var searchableSources: [InstalledSource] {
@@ -718,8 +719,13 @@ final class AppModel {
         library.upsert(
             key: key, summary: existing?.summary ?? summary, work: work,
             format: existing?.format ?? format(for: summary, sourceID: key.sourceID))
-        library.update(key) { record in _ = UpdateChecker.apply(chapters, to: &record) }
+        let keepsProgress = manifest(for: key.sourceID)?.has(.progress) == true && !settings.incognito
+        library.update(key) { record in
+            _ = UpdateChecker.apply(chapters, to: &record)
+            if keepsProgress { UpdateChecker.applySiteProgress(to: &record) }
+        }
         scheduleSave()
+        if keepsProgress { refreshBadge() }
     }
 
     func toggleLibrary(_ key: WorkKey) {
@@ -1135,7 +1141,7 @@ final class AppModel {
 
     // MARK: - Imported files
 
-    /// Imports EPUB, PDF and CBZ files into the library. Opens the work when it's just one.
+    /// Imports EPUB, PDF, CBZ and CBR files into the library. Opens the work when it's just one.
     func importFiles(_ urls: [URL]) async {
         guard let localFiles else { return }
         var imported: [WorkKey] = []
@@ -1325,9 +1331,8 @@ final class AppModel {
                     current.work = work
                     current.summary = work.summary.mergingCover(current.summary)
                 }
-                // A server that keeps reading progress: chapters it has as read are read here too.
-                let readThere = record.chapters.filter { $0.read == true }.map(\.id)
-                if !readThere.isEmpty { current.readChapterIDs.formUnion(readThere) }
+                // A server that keeps reading progress: what it has as read is read here too.
+                UpdateChecker.applySiteProgress(to: &current)
             }
         }
         library.lastUpdateCheck = next.lastUpdateCheck

@@ -75,7 +75,7 @@ struct AppSettings: Codable, Equatable {
     /// Update checks also fetch each work's page, for new covers, titles and status.
     var refreshDetailsOnUpdate = false
     var libraryFilters = LibraryFilters()
-    var showDownloadedBadge = false
+    var showDownloadedBadge = true
     var showUnreadBadge = true
     var showShelfCounts = true
 

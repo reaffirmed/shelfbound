@@ -63,6 +63,23 @@ struct DownloadsView: View {
                 Text("New chapters download in the background when iOS allows it. Manhwa chapters are the largest, often 10 to 20 MB each.")
             }
 
+            Section {
+                Picker("Speed", selection: $model.settings.downloads.speed) {
+                    ForEach(DownloadSpeed.allCases) { Text($0.label).tag($0) }
+                }
+                Toggle(isOn: $model.settings.downloads.skipFailedPages) {
+                    VStack(alignment: .leading) {
+                        Text("Skip pages that won't download")
+                        Text("The rest of the chapter saves; a skipped page loads from the site when you're online")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("Downloading")
+            } footer: {
+                Text(model.settings.downloads.speed.summary)
+            }
+
             Section("Storage limit") {
                 VStack(alignment: .leading) {
                     HStack {
@@ -95,6 +112,17 @@ struct DownloadsView: View {
             Section {
                 if snapshot.jobs.isEmpty {
                     Text("Nothing waiting").foregroundStyle(.secondary)
+                }
+                if snapshot.bytesPerSecond > 0 {
+                    LabeledContent("Now", value: "\(Int64(snapshot.bytesPerSecond).byteString)/s")
+                        .font(.subheadline.monospacedDigit())
+                }
+                if snapshot.failedJobs.count > 1 {
+                    Button {
+                        Task { await model.retryFailedDownloads() }
+                    } label: {
+                        Label("Try all \(snapshot.failedJobs.count) failed downloads again", systemImage: "arrow.clockwise")
+                    }
                 }
                 ForEach(snapshot.jobs) { job in
                     QueueRow(job: job)
