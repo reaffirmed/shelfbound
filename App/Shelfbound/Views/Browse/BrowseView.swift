@@ -28,6 +28,8 @@ struct BrowseView: View {
     @State private var discoverToken = 0
     /// Sources still being asked for their lists, so Discover shows rows on the way.
     @State private var discoverLoading = false
+    /// The source picked in Discover's row of tabs, as its ID. Empty shows every source.
+    @AppStorage("discover.source") private var discoverSourceID = ""
     @State private var renaming: SavedSearch?
     @State private var renameText = ""
     @State private var updatingAll = false
@@ -44,17 +46,34 @@ struct BrowseView: View {
                         sources
                     }
                 case .discover:
-                    // The browse rows first, like a storefront; sources and repos follow.
-                    // Grouped by source: its name heads its first row, then each list's title.
-                    ForEach(Array(discover.enumerated()), id: \.element.id) { index, item in
-                        ListingSection(
-                            source: item.source, listing: item.listing,
-                            sourceHeading: index == 0 || discover[index - 1].source.id != item.source.id,
-                            refreshToken: discoverToken)
+                    if let picked = pickedDiscoverSource {
+                        // One source: every list it has, under the tab that names it.
+                        let items = discover.filter { $0.source.id == picked.id }
+                        ForEach(items) { item in
+                            ListingSection(source: item.source, listing: item.listing, refreshToken: discoverToken)
+                        }
+                        if items.isEmpty {
+                            if discoverLoading { DiscoverPlaceholder() } else { discoverEmpty(picked) }
+                        }
+                    } else {
+                        // The browse rows first, like a storefront; sources and repos follow.
+                        // Grouped by source: its name heads its first row, then each list's title.
+                        let items = discoverAll
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            ListingSection(
+                                source: item.source, listing: item.listing,
+                                sourceHeading: index == 0 || items[index - 1].source.id != item.source.id,
+                                refreshToken: discoverToken)
+                        }
+                        if discoverLoading { DiscoverPlaceholder() }
+                        sources
+                        repositories
                     }
-                    if discoverLoading { DiscoverPlaceholder() }
-                    sources
-                    repositories
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if mode == .discover, discoverSources.count > 1 {
+                    DiscoverSourceBar(sources: discoverSources, selection: $discoverSourceID)
                 }
             }
             .navigationTitle(mode == .search ? "Search" : "Discover")
@@ -170,7 +189,40 @@ struct BrowseView: View {
         }
     }
 
-    /// Two lists from each source that has them, in the order the sources are listed.
+    /// Installed sources that have browse lists, in the order they are listed: the tabs.
+    private var discoverSources: [InstalledSource] {
+        model.searchableSources.filter { $0.manifest.has(.listings) }
+    }
+
+    /// The source whose tab is picked. A source that was removed falls back to All.
+    private var pickedDiscoverSource: InstalledSource? {
+        guard !discoverSourceID.isEmpty, discoverSources.count > 1 else { return nil }
+        return discoverSources.first { $0.id == discoverSourceID }
+    }
+
+    /// The All tab: the first two lists of each source, so it stays a quick overview.
+    private var discoverAll: [DiscoverItem] {
+        var seen: [String: Int] = [:]
+        return discover.filter { item in
+            seen[item.source.id, default: 0] += 1
+            return seen[item.source.id, default: 0] <= 2
+        }
+    }
+
+    /// A source's tab when it sent back no lists (offline, or it failed to answer).
+    private func discoverEmpty(_ source: InstalledSource) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Nothing to show from \(source.manifest.name) right now.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button("Try again") { discoverToken += 1; Task { await loadDiscover() } }
+                    .font(.subheadline.weight(.medium))
+            }
+        }
+    }
+
+    /// Every list from each source that has them, in the order the sources are listed.
+    /// The All tab shows the first two of each; a source's own tab shows them all.
     /// Sources are asked side by side and each one's rows show as soon as it answers, so a
     /// slow source doesn't hold up the others.
     private func loadDiscover() async {
@@ -193,7 +245,7 @@ struct BrowseView: View {
                 let kept = Dictionary(grouping: discover, by: { $0.source.id })
                 discover = sources.flatMap { source -> [DiscoverItem] in
                     if let lists = found[source.id] {
-                        return lists.prefix(2).map { DiscoverItem(source: source, listing: $0) }
+                        return lists.map { DiscoverItem(source: source, listing: $0) }
                     }
                     return kept[source.id] ?? []
                 }
@@ -573,6 +625,50 @@ struct SavedSearchRoute: Hashable {
     let query: String
     let filters: [String: [String]]
     let newCount: Int
+}
+
+/// Discover's row of tabs: All, then one per source. It scrolls sideways when there are
+/// more sources than fit, and keeps the picked tab in view.
+struct DiscoverSourceBar: View {
+    let sources: [InstalledSource]
+    @Binding var selection: String
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    tab(id: "", name: "All")
+                    ForEach(sources) { source in
+                        tab(id: source.id, name: source.manifest.name)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+            }
+            .onAppear { proxy.scrollTo(current, anchor: .center) }
+            .onChange(of: selection) { _, _ in
+                withAnimation { proxy.scrollTo(current, anchor: .center) }
+            }
+        }
+        .background(.bar)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sources")
+    }
+
+    /// The tab that reads as picked: All when the saved source is gone.
+    private var current: String {
+        sources.contains { $0.id == selection } ? selection : ""
+    }
+
+    private func tab(id: String, name: String) -> some View {
+        let on = current == id
+        return Button { selection = id } label: { FilterChipLabel(text: name, on: on) }
+            .buttonStyle(.plain)
+            .id(id)
+            .accessibilityIdentifier("discover.tab")
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityHint(id.isEmpty ? "Shows every source" : "Shows only \(name)")
+    }
 }
 
 struct DiscoverItem: Identifiable {
