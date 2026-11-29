@@ -321,7 +321,7 @@ struct BrowseView: View {
     private func repoLine(_ repo: SavedRepo) -> String {
         var parts: [String] = []
         if let count = repo.sourceCount { parts.append(count == 1 ? "1 source" : "\(count) sources") }
-        if let checked = repo.checkedAt { parts.append("checked " + checked.formatted(.relative(presentation: .named))) }
+        if let checked = repo.checkedAt { parts.append("checked " + model.settings.dateStyle.string(checked).lowercasedFirst) }
         return parts.isEmpty ? (repo.url.host ?? "") : parts.joined(separator: " · ")
     }
 

@@ -825,7 +825,7 @@ struct ChapterRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(chapter.title).lineLimit(2)
                         .foregroundStyle(record.isRead(chapter.id) ? Color.secondary : Color.primary)
-                    let details = [showGroup ? chapter.group : nil, chapter.publishedAt?.formatted(date: .abbreviated, time: .omitted)].compactMap { $0 }
+                    let details = [showGroup ? chapter.group : nil, chapter.publishedAt.map { model.settings.dateStyle.string($0) }].compactMap { $0 }
                     if !details.isEmpty {
                         Text(details.joined(separator: " · ")).font(.caption).foregroundStyle(.tertiary)
                     }

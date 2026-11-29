@@ -182,6 +182,15 @@ enum StartTab: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+extension String {
+    /// "Just now" becomes "just now", for the middle of a sentence. Dates written with
+    /// digits stay as they are.
+    var lowercasedFirst: String {
+        guard let first, first.isUppercase else { return self }
+        return first.lowercased() + dropFirst()
+    }
+}
+
 /// How dates show in lists ("2 days ago", "29/11/2026").
 enum DateStyle: String, Codable, CaseIterable, Identifiable {
     case relative, short, medium, iso

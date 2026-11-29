@@ -250,9 +250,6 @@ struct LibrarySettingsView: View {
                 Toggle("Unread counts on covers", isOn: $model.settings.showUnreadBadge)
                 Toggle("Mark downloaded works", isOn: $model.settings.showDownloadedBadge)
                 Toggle("Counts next to shelves", isOn: $model.settings.showShelfCounts)
-                Picker("Dates", selection: $model.settings.dateStyle) {
-                    ForEach(DateStyle.allCases) { Text($0.label).tag($0) }
-                }
             }
         }
         .navigationTitle("Library and updates")

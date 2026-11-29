@@ -459,7 +459,7 @@ struct LibraryView: View {
 
     private var lastCheckText: String {
         guard let last = model.library.lastUpdateCheck else { return "From your library" }
-        return "Checked " + last.formatted(.relative(presentation: .named))
+        return "Checked " + model.settings.dateStyle.string(last).lowercasedFirst
     }
 
     @ViewBuilder

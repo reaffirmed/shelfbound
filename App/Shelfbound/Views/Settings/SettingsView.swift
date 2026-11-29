@@ -303,7 +303,7 @@ struct SettingsView: View {
             ? "Pull down in the library to check."
             : "iOS decides exactly when background checks run, so they can come later than this. Opening the app always checks."
         guard let last = model.library.lastUpdateCheck else { return interval }
-        return "Last checked \(last.formatted(.relative(presentation: .named))). " + interval
+        return "Last checked \(model.settings.dateStyle.string(last).lowercasedFirst). " + interval
     }
 
     private func row(_ title: String, icon: String, color: Color, value: String, chevron: Bool = false) -> some View {
