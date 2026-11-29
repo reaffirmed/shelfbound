@@ -13,11 +13,15 @@ enum LocalFileError: LocalizedError {
     case locked(String)
     case tooLarge(String)
     case damaged(String)
+    case compressedRAR(String)
+    case splitArchive(String)
     case missing
 
     var errorDescription: String? {
         switch self {
-        case let .unsupported(name): "\(name) isn't an EPUB, PDF or CBZ file."
+        case let .unsupported(name): "\(name) isn't an EPUB, PDF, CBZ or CBR file."
+        case let .compressedRAR(name): "\(name) is a compressed RAR archive, which Shelfbound can't unpack. Comic archives that store their pages uncompressed open fine; convert this one to CBZ and import that."
+        case let .splitArchive(name): "\(name) is one part of an archive split into several files. Join the parts into one file first."
         case let .empty(name): "Couldn't find any chapters or pages in \(name)."
         case let .locked(name): "\(name) is password-protected or has DRM, so it can't be opened."
         case let .tooLarge(name): "\(name) is too large to import."
@@ -30,7 +34,8 @@ enum LocalFileError: LocalizedError {
 /// The file types the import picker and "Open in Shelfbound" accept.
 enum LocalFileTypes {
     static let cbz = UTType(filenameExtension: "cbz", conformingTo: .zip) ?? .zip
-    static let all: [UTType] = [.epub, .pdf, cbz]
+    static let cbr = UTType(importedAs: "app.shelfbound.cbr", conformingTo: .archive)
+    static let all: [UTType] = [.epub, .pdf, cbz, cbr]
 }
 
 /// Imported books and comics on disk: `Application Support/Local books/<id>/`, holding
@@ -81,7 +86,7 @@ struct LocalFiles: Sendable {
             var book: LocalBook
             switch kind {
             case .epub: book = try EPUBImporter(source: source, dest: dest, id: id).run()
-            case .cbz: book = try ComicImporter(source: source, dest: dest, id: id).run()
+            case .cbz, .cbr: book = try ComicImporter(source: source, dest: dest, id: id).run()
             case .pdf: book = try PDFImporter(source: source, dest: dest, id: id).run()
             }
             guard !book.parts.isEmpty else { throw LocalFileError.empty(name) }
@@ -240,24 +245,94 @@ private struct EPUBImporter {
     }
 }
 
-// MARK: - CBZ
+// MARK: - CBZ and CBR
+
+/// The files of a comic archive, whichever kind it is.
+private protocol ComicContainer {
+    var filePaths: [String] { get }
+    func size(of path: String) -> UInt64?
+    func data(of path: String) -> Data?
+    func extract(_ path: String, to url: URL) throws
+}
+
+private struct ZipComic: ComicContainer {
+    let archive: Archive
+    var filePaths: [String] { archive.filter { $0.type == .file }.map(\.path) }
+    func size(of path: String) -> UInt64? { archive[path]?.uncompressedSize }
+    func data(of path: String) -> Data? { archive.data(at: path) }
+    func extract(_ path: String, to url: URL) throws {
+        guard let entry = archive[path] else { throw CocoaError(.fileNoSuchFile) }
+        _ = try archive.extract(entry, to: url, skipCRC32: true)
+    }
+}
+
+/// A RAR archive's stored files. Most CBR files keep their pages uncompressed.
+private struct RarComic: ComicContainer {
+    let archive: RarArchive
+    let byPath: [String: RarArchive.Entry]
+
+    init(_ archive: RarArchive) {
+        self.archive = archive
+        byPath = Dictionary(archive.files.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    var filePaths: [String] { archive.files.map(\.path) }
+    func size(of path: String) -> UInt64? { byPath[path].map { UInt64(max(0, $0.size)) } }
+    func data(of path: String) -> Data? {
+        guard let entry = byPath[path], entry.size < 60_000_000 else { return nil }
+        return archive.contents(of: entry)
+    }
+    func extract(_ path: String, to url: URL) throws {
+        guard let entry = byPath[path], let data = archive.contents(of: entry) else { throw CocoaError(.fileReadCorruptFile) }
+        try data.write(to: url)
+    }
+}
 
 private struct ComicImporter {
     let source: URL
     let dest: URL
     let id: String
 
+    /// Opens the archive by what's in it, not its name: many .cbr files are zips, and a
+    /// .cbz is now and then a RAR.
+    private func open() throws -> (ComicContainer, LocalBooks.Kind) {
+        let name = source.lastPathComponent
+        let head = (try? FileHandle(forReadingFrom: source)).flatMap { handle -> Data? in
+            defer { try? handle.close() }
+            return try? handle.read(upToCount: 8)
+        } ?? Data()
+        if RarArchive.isRar(head) {
+            let rar: RarArchive
+            do {
+                rar = try RarArchive(url: source)
+            } catch RarArchive.Failure.encrypted {
+                throw LocalFileError.locked(name)
+            } catch RarArchive.Failure.multiVolume {
+                throw LocalFileError.splitArchive(name)
+            } catch {
+                throw LocalFileError.damaged(name)
+            }
+            let pages = rar.files.filter { ComicArchive.isImage($0.path) }
+            if !pages.isEmpty, pages.allSatisfy({ !$0.isStored }) { throw LocalFileError.compressedRAR(name) }
+            return (RarComic(rar), .cbr)
+        }
+        do {
+            return (ZipComic(archive: try Archive(url: source, accessMode: .read)), .cbz)
+        } catch {
+            throw LocalFileError.damaged(name)
+        }
+    }
+
     func run() throws -> LocalBook {
         let name = source.lastPathComponent
-        let archive: Archive
-        do { archive = try Archive(url: source, accessMode: .read) } catch { throw LocalFileError.damaged(name) }
-        let paths = archive.filter { $0.type == .file }.map(\.path)
+        let (archive, kind) = try open()
+        let paths = archive.filePaths
         let info = paths.first { ($0 as NSString).lastPathComponent.lowercased() == "comicinfo.xml" }
-            .flatMap { archive.data(at: $0) }.flatMap(ComicArchive.info)
+            .flatMap { archive.data(of: $0) }.flatMap(ComicArchive.info)
         let chapters = ComicArchive.chapters(from: paths)
 
         var book = LocalBook(
-            id: id, kind: .cbz, format: .comic,
+            id: id, kind: kind, format: .comic,
             title: info?.title ?? info?.series ?? LocalBooks.title(fromFilename: name),
             authors: info?.writers ?? [], originalFilename: name)
         book.summary = info?.summary
@@ -269,14 +344,14 @@ private struct ComicImporter {
         for (index, chapter) in chapters.enumerated() {
             var pages: [String] = []
             for path in chapter.pages {
-                guard let entry = archive[path] else { continue }
-                total += entry.uncompressedSize
+                guard let size = archive.size(of: path) else { continue }
+                total += size
                 guard total < 4_000_000_000 else { throw LocalFileError.tooLarge(name) }
                 let file = "pages/\(index)/\(pages.count).\((path as NSString).pathExtension.lowercased())"
                 let url = dest.appendingPathComponent(file)
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 do {
-                    _ = try archive.extract(entry, to: url, skipCRC32: true)
+                    try archive.extract(path, to: url)
                 } catch {
                     continue
                 }

@@ -259,7 +259,7 @@ struct ListingView: View {
         } catch {
             if (error as? URLError)?.code == .cancelled { return }
             self.error = error.readable
-            if let request = error.verification { verifying = request }
+            if let request = model.verificationToShow(for: error) { verifying = request }
         }
     }
 }

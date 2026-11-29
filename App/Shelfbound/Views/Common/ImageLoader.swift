@@ -10,6 +10,12 @@ import UIKit
 final class ImageLoader: @unchecked Sendable {
     static let shared = ImageLoader()
 
+    /// Trims plain margins off pages (see `BorderCrop`). Webtoon strips trim only the
+    /// sides, since blank space between panels is part of the pacing.
+    enum Crop: String, Sendable {
+        case none = "", all = "c", sides = "w"
+    }
+
     struct Loaded {
         /// The whole image, or for a sliced strip its first slice.
         var image: UIImage { slices[0] }
@@ -34,6 +40,10 @@ final class ImageLoader: @unchecked Sendable {
     /// Hosts whose pages load only from the browser (see `BrowserFetcher`).
     private var browserHosts: Set<String> = []
     private var hostSlots: [String: Int] = [:]
+    /// Headers and query items sent with every image from a server ("host:port"), such as
+    /// a self-hosted server's key.
+    private var hostHeaders: [String: [String: String]] = [:]
+    private var hostQuery: [String: [String: String]] = [:]
     /// Requests waiting for a free slot on a host. Pages on screen go before prefetches,
     /// so a fast scroll never leaves the page you're looking at stuck behind ones you passed.
     private var waiters: [String: HostQueue] = [:]
@@ -83,27 +93,76 @@ final class ImageLoader: @unchecked Sendable {
         session = URLSession(configuration: config)
     }
 
-    func cached(_ page: ImagePage, width: CGFloat) -> UIImage? {
-        cache.object(forKey: key(page.url, width, sliced: false) as NSString)?.slices.first
+    /// Sends `headers` and `query` with every image from the server at `address` (nil
+    /// stops). For self-hosted servers, whose covers and pages need the person's key. Only
+    /// that host and port get them, so another service on the same machine never sees the key.
+    func setHeaders(_ headers: [String: String]?, query: [String: String]? = nil, forServer address: URL) {
+        guard let origin = Self.origin(of: address) else { return }
+        lock.withLock {
+            hostHeaders[origin] = (headers?.isEmpty ?? true) ? nil : headers
+            hostQuery[origin] = (query?.isEmpty ?? true) ? nil : query
+        }
+    }
+
+    /// "host:port", with the scheme's usual port when the address names none.
+    private static func origin(of url: URL) -> String? {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        let port = url.port ?? (url.scheme?.lowercased() == "http" ? 80 : 443)
+        return "\(host):\(port)"
+    }
+
+    /// Adds what was set for the request's server. Used for every image the app fetches
+    /// and for page downloads, so the key is never part of a saved link.
+    func addHostHeaders(to request: inout URLRequest) {
+        guard let url = request.url, let origin = Self.origin(of: url) else { return }
+        let (headers, query) = lock.withLock { (hostHeaders[origin], hostQuery[origin]) }
+        guard headers != nil || query != nil else { return }
+        for (field, value) in headers ?? [:] where request.value(forHTTPHeaderField: field) == nil {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        if let query, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            var items = parts.queryItems ?? []
+            for (name, value) in query.sorted(by: { $0.key < $1.key }) where !items.contains(where: { $0.name == name }) {
+                items.append(URLQueryItem(name: name, value: value))
+            }
+            parts.queryItems = items
+            if let withKey = parts.url { request.url = withKey }
+        }
+    }
+
+    func cached(_ page: ImagePage, width: CGFloat, crop: Crop = .none) -> UIImage? {
+        cache.object(forKey: key(page.url, width, sliced: false, crop: crop) as NSString)?.slices.first
     }
 
     /// A strip page already loaded with `sliced: true`.
-    func cachedSlices(_ page: ImagePage, width: CGFloat) -> [UIImage]? {
-        cache.object(forKey: key(page.url, width, sliced: true) as NSString)?.slices
+    func cachedSlices(_ page: ImagePage, width: CGFloat, crop: Crop = .none) -> [UIImage]? {
+        cache.object(forKey: key(page.url, width, sliced: true, crop: crop) as NSString)?.slices
     }
 
-    func knownAspect(_ url: URL) -> CGFloat? {
-        aspects.object(forKey: url.absoluteString as NSString).map { CGFloat($0.doubleValue) }
+    /// Height / width of a page as last loaded, after any cropping.
+    func knownAspect(_ url: URL, crop: Crop = .none) -> CGFloat? {
+        aspects.object(forKey: (crop.rawValue + url.absoluteString) as NSString).map { CGFloat($0.doubleValue) }
+            ?? (crop == .none ? nil : knownAspect(url))
     }
+
+    /// Empties the memory cache and the downloaded-image cache on disk. Downloads aren't touched.
+    func clearCaches() {
+        cache.removeAllObjects()
+        aspects.removeAllObjects()
+        session.configuration.urlCache?.removeAllCachedResponses()
+    }
+
+    /// Bytes the image cache on disk holds.
+    var diskCacheBytes: Int { session.configuration.urlCache?.currentDiskUsage ?? 0 }
 
     /// `width` is in points; the image is decoded at screen scale. `urgent` is false for
     /// prefetches, which wait behind pages that are on screen. `sliced` is for webtoon
     /// strips: a taller limit, and the result cut into slices the GPU can draw at full size.
-    func load(_ page: ImagePage, width: CGFloat, urgent: Bool = true, sliced: Bool = false) async throws -> Loaded {
-        let k = key(page.url, width, sliced: sliced)
+    func load(_ page: ImagePage, width: CGFloat, urgent: Bool = true, sliced: Bool = false, crop: Crop = .none) async throws -> Loaded {
+        let k = key(page.url, width, sliced: sliced, crop: crop)
         if let entry = cache.object(forKey: k as NSString) {
             let height = entry.slices.reduce(0) { $0 + $1.size.height }
-            return Loaded(slices: entry.slices, aspect: knownAspect(page.url) ?? height / max(entry.slices[0].size.width, 1))
+            return Loaded(slices: entry.slices, aspect: knownAspect(page.url, crop: crop) ?? height / max(entry.slices[0].size.width, 1))
         }
         let task: Task<Loaded, Error> = lock.withLock {
             if let existing = inFlight[k] {
@@ -114,7 +173,7 @@ final class ImageLoader: @unchecked Sendable {
                 return existing
             }
             let created = Task(priority: urgent ? .userInitiated : .utility) {
-                try await self.fetchAndDecode(page, width: width, key: k, urgent: urgent, sliced: sliced)
+                try await self.fetchAndDecode(page, width: width, key: k, urgent: urgent, sliced: sliced, crop: crop)
             }
             inFlight[k] = created
             return created
@@ -131,17 +190,35 @@ final class ImageLoader: @unchecked Sendable {
         return loaded
     }
 
-    func prefetch(_ pages: [ImagePage], width: CGFloat) {
-        for page in pages where cached(page, width: width) == nil {
-            Task(priority: .utility) { _ = try? await self.load(page, width: width, urgent: false) }
+    func prefetch(_ pages: [ImagePage], width: CGFloat, crop: Crop = .none) {
+        for page in pages where cached(page, width: width, crop: crop) == nil {
+            Task(priority: .utility) { _ = try? await self.load(page, width: width, urgent: false, crop: crop) }
         }
     }
 
-    private func key(_ url: URL, _ width: CGFloat, sliced: Bool) -> String {
-        "\(Int(width))\(sliced ? "s" : "")|\(url.absoluteString)"
+    private func key(_ url: URL, _ width: CGFloat, sliced: Bool, crop: Crop = .none) -> String {
+        "\(Int(width))\(sliced ? "s" : "")\(crop.rawValue)|\(url.absoluteString)"
     }
 
-    private func fetchAndDecode(_ page: ImagePage, width: CGFloat, key: String, urgent: Bool, sliced: Bool) async throws -> Loaded {
+    /// The original bytes of an image, from the cache when it was loaded before. For
+    /// saving or sharing a page at full quality.
+    func originalData(_ page: ImagePage) async throws -> Data {
+        if page.url.isFileURL { return try Data(contentsOf: page.url) }
+        var request = URLRequest(url: page.url)
+        for (field, value) in page.headers ?? [:] { request.setValue(value, forHTTPHeaderField: field) }
+        addHostHeaders(to: &request)
+        if let cached = session.configuration.urlCache?.cachedResponse(for: request)?.data { return cached }
+        if let browserAgent = ClearanceStore.shared.userAgent(for: page.url) {
+            request.setValue(browserAgent, forHTTPHeaderField: "User-Agent")
+        }
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+        }
+        return data
+    }
+
+    private func fetchAndDecode(_ page: ImagePage, width: CGFloat, key: String, urgent: Bool, sliced: Bool, crop: Crop) async throws -> Loaded {
         let data: Data
         if page.url.isFileURL {
             data = try Data(contentsOf: page.url)
@@ -151,6 +228,7 @@ final class ImageLoader: @unchecked Sendable {
             defer { release(host) }
             var request = URLRequest(url: page.url)
             for (field, value) in page.headers ?? [:] { request.setValue(value, forHTTPHeaderField: field) }
+            addHostHeaders(to: &request)
             request.includeStoredCookies(from: session.configuration.httpCookieStorage ?? .shared)
             if let browserAgent = ClearanceStore.shared.userAgent(for: page.url) {
                 request.setValue(browserAgent, forHTTPHeaderField: "User-Agent")
@@ -160,7 +238,7 @@ final class ImageLoader: @unchecked Sendable {
             if lock.withLock({ browserHosts.contains(host) }),
                let viaBrowser = try? await BrowserFetcher.shared.fetch(request), (200..<300).contains(viaBrowser.status) {
                 try Task.checkCancellation()
-                return try await gatedDecode(viaBrowser.body, url: page.url, width: width, sliced: sliced)
+                return try await gatedDecode(viaBrowser.body, url: page.url, width: width, sliced: sliced, crop: crop)
             }
             let (body, response) = try await session.data(for: request)
             if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
@@ -174,7 +252,7 @@ final class ImageLoader: @unchecked Sendable {
                        (200..<300).contains(viaBrowser.status) {
                         lock.withLock { _ = browserHosts.insert(host) }
                         try Task.checkCancellation()
-                        return try await gatedDecode(viaBrowser.body, url: page.url, width: width, sliced: sliced)
+                        return try await gatedDecode(viaBrowser.body, url: page.url, width: width, sliced: sliced, crop: crop)
                     }
                     throw BrowserVerificationNeeded(url: page.url)
                 }
@@ -183,19 +261,43 @@ final class ImageLoader: @unchecked Sendable {
             data = body
         }
         try Task.checkCancellation()
-        return try await gatedDecode(data, url: page.url, width: width, sliced: sliced)
+        return try await gatedDecode(data, url: page.url, width: width, sliced: sliced, crop: crop)
     }
 
     /// Decodes, letting only a couple of webtoon strips through at a time.
-    private func gatedDecode(_ data: Data, url: URL, width: CGFloat, sliced: Bool) async throws -> Loaded {
-        guard sliced else { return try decode(data, url: url, width: width, sliced: false) }
+    private func gatedDecode(_ data: Data, url: URL, width: CGFloat, sliced: Bool, crop: Crop) async throws -> Loaded {
+        guard sliced else { return try decode(data, url: url, width: width, sliced: false, crop: crop) }
         await stripDecodes.enter()
         defer { stripDecodes.leave() }
         try Task.checkCancellation()
-        return try autoreleasepool { try decode(data, url: url, width: width, sliced: true) }
+        return try autoreleasepool { try decode(data, url: url, width: width, sliced: true, crop: crop) }
     }
 
-    private func decode(_ data: Data, url: URL, width: CGFloat, sliced: Bool) throws -> Loaded {
+    /// The image without its plain margins, or nil when it has none worth trimming.
+    private func cropped(_ image: CGImage, sidesOnly: Bool) -> CGImage? {
+        // Measured on a small grey copy: fast, and margins don't need full detail.
+        let width = min(160, image.width)
+        let height = max(8, min(2400, Int(Double(image.height) * Double(width) / Double(max(image.width, 1)))))
+        var gray = [UInt8](repeating: 255, count: width * height)
+        let drawn = gray.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.interpolationQuality = .low
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn, let insets = BorderCrop.insets(gray: gray, width: width, height: height, sidesOnly: sidesOnly) else { return nil }
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let rect = CGRect(
+            x: (insets.left * w).rounded(.down), y: (insets.top * h).rounded(.down),
+            width: (w * (1 - insets.left - insets.right)).rounded(.down),
+            height: (h * (1 - insets.top - insets.bottom)).rounded(.down))
+        guard rect.width >= 16, rect.height >= 16 else { return nil }
+        return image.cropping(to: rect)
+    }
+
+    private func decode(_ data: Data, url: URL, width: CGFloat, sliced: Bool, crop: Crop = .none) throws -> Loaded {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options) else {
             throw URLError(.cannotDecodeContentData)
@@ -232,7 +334,14 @@ final class ImageLoader: @unchecked Sendable {
             ] as CFDictionary
             cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions)
         }
-        guard let cgImage else { throw URLError(.cannotDecodeContentData) }
+        guard var cgImage else { throw URLError(.cannotDecodeContentData) }
+        if crop != .none, let trimmed = cropped(cgImage, sidesOnly: crop == .sides) {
+            cgImage = trimmed
+            aspect = CGFloat(trimmed.height) / CGFloat(max(trimmed.width, 1))
+            aspects.setObject(NSNumber(value: Double(aspect)), forKey: (crop.rawValue + url.absoluteString) as NSString)
+        } else if crop != .none {
+            aspects.setObject(NSNumber(value: Double(aspect)), forKey: (crop.rawValue + url.absoluteString) as NSString)
+        }
         let parts = sliced && cgImage.height > sliceHeight ? slice(cgImage) : [cgImage]
         return Loaded(slices: parts.map { UIImage(cgImage: $0, scale: scale, orientation: .up) }, aspect: aspect)
     }

@@ -152,3 +152,18 @@ final class WidgetSnapshotTests: XCTestCase {
         XCTAssertNil(WidgetSnapshot.workKey(from: URL(string: "shelfbound://add-repo?url=x")!))
     }
 }
+
+final class ServerConfigTests: XCTestCase {
+    func testFillsImageHeaders() {
+        let config = ServerConfig(
+            fields: [.init(id: "url", label: "Address", type: .url), .init(id: "apiKey", label: "API key", type: .secret)],
+            imageHeaders: ["X-API-Key": "{apiKey}", "X-Note": "fixed", "X-Both": "{url}|{apiKey}"])
+        XCTAssertEqual(config.filledImageHeaders(["apiKey": "k1", "url": "https://h"]),
+                       ["X-API-Key": "k1", "X-Note": "fixed", "X-Both": "https://h|k1"])
+        // A header whose value is missing is left out rather than sent half-filled.
+        XCTAssertEqual(config.filledImageHeaders(["url": "https://h"]), ["X-Note": "fixed"])
+        XCTAssertNil(ServerConfig.fill("{open", with: [:]))
+        XCTAssertEqual(ServerConfig.host(of: "192.168.1.20:25600/"), "192.168.1.20")
+        XCTAssertEqual(ServerConfig.normalized("komga.local:25600/"), "https://komga.local:25600")
+    }
+}

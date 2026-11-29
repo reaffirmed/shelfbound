@@ -17,6 +17,8 @@ struct LibraryBackup: Codable {
     var repos: [SavedRepo]
     /// IDs of the sources that were installed.
     var sources: [String]
+    /// Covers the person picked, by file name. Optional so older backups still load.
+    var covers: [String: Data]?
 
     static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()

@@ -57,13 +57,23 @@ struct BrowserVerificationSheet: View {
             }
             .ignoresSafeArea(edges: .bottom)
             .safeAreaInset(edge: .top, spacing: 0) {
-                Text("\(request.host) checks that visitors are people. Complete the check below, then Shelfbound can read this site until the check expires.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.bar)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(request.host) checks that visitors are people. Complete the check below, then Shelfbound can read this site until the check expires.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Toggle(isOn: Binding(
+                        get: { model.isVerificationMuted(request.host) },
+                        set: { model.setVerificationMuted(request.host, $0) }
+                    )) {
+                        Text("Don't open this by itself for \(request.host)").font(.footnote)
+                    }
+                    .tint(.shelfAccent)
+                    .accessibilityHint("You can still check from an error or the download queue. Settings, Installed sources lists quiet sites.")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.bar)
             }
             .navigationTitle(request.host)
             .navigationBarTitleDisplayMode(.inline)

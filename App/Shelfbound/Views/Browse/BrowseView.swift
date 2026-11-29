@@ -30,6 +30,7 @@ struct BrowseView: View {
     @State private var discoverLoading = false
     @State private var renaming: SavedSearch?
     @State private var renameText = ""
+    @State private var updatingAll = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -100,13 +101,21 @@ struct BrowseView: View {
                 Button("Cancel", role: .cancel) { renaming = nil }
             }
             .task(id: model.searchableSources.map(\.id)) { if mode == .discover { await loadDiscover() } }
-            .navigationDestination(for: InstalledSource.self) { SourceSearchView(source: $0) }
-            .navigationDestination(for: SavedRepo.self) { RepoDetailView(repo: $0) }
-            .navigationDestination(for: WorkRoute.self) { WorkDetailView(route: $0) }
-            .navigationDestination(for: ListingRoute.self) { ListingView(route: $0) }
-            .navigationDestination(for: SavedSearchRoute.self) {
-                SourceSearchView(source: $0.source, initialValues: $0.filters, title: $0.name, initialQuery: $0.query, savedID: $0.id)
-            }
+            .onChange(of: model.pendingSearch, initial: true) { _, pending in openPendingSearch(pending) }
+            .modifier(BrowseDestinations())
+        }
+    }
+
+    /// A search a `shelfbound://search` link asked for: in one source when it names one.
+    private func openPendingSearch(_ pending: PendingSearch?) {
+        guard mode == .search, let pending else { return }
+        model.pendingSearch = nil
+        path = NavigationPath()
+        if let id = pending.sourceID, let source = model.searchableSources.first(where: { $0.id == id }) {
+            path.append(SourceQueryRoute(source: source, query: pending.query))
+        } else {
+            query = pending.query
+            Task { await searchAll() }
         }
     }
 
@@ -202,28 +211,74 @@ struct BrowseView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(model.searchableSources) { source in
-                NavigationLink(value: source) {
-                    HStack(spacing: 12) {
-                        SourceIcon(name: source.manifest.name)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(source.manifest.name)
-                            Text(sourceLine(source.manifest)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if model.sourceUpdates[source.id] != nil {
-                            Button("Update") { Task { await model.updateSource(source.id) } }
-                                .buttonStyle(.borderedProminent).controlSize(.small)
-                        }
+                sourceLink(source)
+                    .accessibilityIdentifier("browse.source")
+                    .contextMenu {
+                        SourceActions(source: source) { path.append(ServerRoute(source: source)) }
                     }
-                }
-                .accessibilityIdentifier("browse.source")
+                    .swipeActions(edge: .leading) {
+                        Button { model.togglePin(source.id) } label: {
+                            Label(model.isPinned(source.id) ? "Unpin" : "Pin", systemImage: model.isPinned(source.id) ? "pin.slash" : "pin")
+                        }
+                        .tint(.orange)
+                    }
+                    .accessibilityAction(named: model.isPinned(source.id) ? "Unpin" : "Pin to the top") { model.togglePin(source.id) }
             }
         } header: {
-            Text(mode == .search ? "Search one source" : "Sources")
+            HStack {
+                Text(mode == .search ? "Search one source" : "Sources")
+                Spacer()
+                if model.sourceUpdates.count > 1 {
+                    Button {
+                        Task {
+                            updatingAll = true
+                            await model.updateAllSources()
+                            updatingAll = false
+                        }
+                    } label: {
+                        if updatingAll { ProgressView().controlSize(.small) } else { Text("Update all (\(model.sourceUpdates.count))") }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .textCase(nil)
+                    .disabled(updatingAll)
+                }
+            }
         } footer: {
             Text(mode == .search
                  ? "Type above to search every source at once, or pick one to search it with all of its filters."
                  : "Fics, manga and manhwa all show up in one library, whichever source they come from.")
+        }
+    }
+
+    /// A source's row. A server source that isn't set up yet opens its settings instead.
+    @ViewBuilder
+    private func sourceLink(_ source: InstalledSource) -> some View {
+        let needsServer = source.manifest.server != nil && !model.isServerConfigured(source.id)
+        if needsServer {
+            NavigationLink(value: ServerRoute(source: source)) { sourceLabel(source, line: "Set up your server to start") }
+        } else {
+            NavigationLink(value: source) { sourceLabel(source, line: sourceLine(source.manifest)) }
+        }
+    }
+
+    private func sourceLabel(_ source: InstalledSource, line: String) -> some View {
+        HStack(spacing: 12) {
+            SourceIcon(name: source.manifest.name)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(source.manifest.name)
+                    if model.isPinned(source.id) {
+                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
+                            .accessibilityLabel("Pinned")
+                    }
+                }
+                Text(line).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if model.sourceUpdates[source.id] != nil {
+                Button("Update") { Task { await model.updateSource(source.id) } }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+            }
         }
     }
 
@@ -266,7 +321,7 @@ struct BrowseView: View {
     private func repoLine(_ repo: SavedRepo) -> String {
         var parts: [String] = []
         if let count = repo.sourceCount { parts.append(count == 1 ? "1 source" : "\(count) sources") }
-        if let checked = repo.checkedAt { parts.append("checked " + checked.formatted(.relative(presentation: .named))) }
+        if let checked = repo.checkedAt { parts.append("checked " + model.settings.dateStyle.string(checked).lowercasedFirst) }
         return parts.isEmpty ? (repo.url.host ?? "") : parts.joined(separator: " · ")
     }
 
@@ -951,7 +1006,7 @@ struct SourceSearchView: View {
             if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             self.error = error.readable
             firstPageFailed = page == 1
-            if let request = error.verification { verifying = request }
+            if let request = model.verificationToShow(for: error) { verifying = request }
         }
     }
 
@@ -1224,5 +1279,21 @@ enum GenreMatch {
             }
         }
         return row[b.count]
+    }
+}
+
+/// Where rows in Discover and Search lead.
+private struct BrowseDestinations: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .navigationDestination(for: InstalledSource.self) { SourceSearchView(source: $0) }
+            .navigationDestination(for: SourceQueryRoute.self) { SourceSearchView(source: $0.source, initialQuery: $0.query) }
+            .navigationDestination(for: ServerRoute.self) { ServerSettingsView(source: $0.source) }
+            .navigationDestination(for: SavedRepo.self) { RepoDetailView(repo: $0) }
+            .navigationDestination(for: WorkRoute.self) { WorkDetailView(route: $0) }
+            .navigationDestination(for: ListingRoute.self) { ListingView(route: $0) }
+            .navigationDestination(for: SavedSearchRoute.self) {
+                SourceSearchView(source: $0.source, initialValues: $0.filters, title: $0.name, initialQuery: $0.query, savedID: $0.id)
+            }
     }
 }

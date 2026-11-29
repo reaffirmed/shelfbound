@@ -2,6 +2,45 @@ import ShelfCore
 import SwiftUI
 import UIKit
 
+/// The paged reader's display and gesture choices, from Settings and the work.
+struct PagedReaderOptions: Equatable {
+    var crop = false
+    var tapLayout: TapLayout = .sides
+    var tapInvert: TapInvert = .none
+    var curl = false
+    var zoomEnabled = true
+    var maxZoom: CGFloat = 4
+    var doubleTapZoom = true
+    var swipeToTurn = true
+    var background: UIColor = .black
+    var spreadSwap = false
+    var spreadGap: CGFloat = 0
+    /// Seconds between automatic page turns; 0 is off.
+    var autoTurn: Double = 0
+    var pencil: PencilAction = .nextPage
+    var allowsLongPress = true
+
+    @MainActor
+    init(settings: AppSettings, crop: Bool, autoTurn: Double) {
+        self.crop = crop
+        tapLayout = settings.pagedTapLayout
+        tapInvert = settings.tapInvert
+        // Reduce Motion: pages slide instead of curling.
+        curl = settings.pageTransition == .curl && !UIAccessibility.isReduceMotionEnabled
+        zoomEnabled = settings.zoomEnabled
+        maxZoom = CGFloat(settings.maxZoom)
+        doubleTapZoom = settings.doubleTapZoom && settings.zoomEnabled
+        swipeToTurn = settings.swipeToTurn
+        background = settings.readerBackground.uiColor
+        spreadSwap = settings.spreadSwap
+        spreadGap = CGFloat(settings.spreadGap)
+        self.autoTurn = autoTurn
+        pencil = settings.pencilAction
+    }
+
+    init() {}
+}
+
 /// Paged manga reader: one page per screen (or two side by side when the screen is wider
 /// than tall), right to left or left to right, with pinch and double-tap zoom, tap zones,
 /// and an end-of-chapter card after the last page.
@@ -16,28 +55,42 @@ struct PagedImageReader: UIViewControllerRepresentable {
     var spread = true
     /// In a spread, the first page stands alone, as a cover does.
     var coverAlone = true
+    var options = PagedReaderOptions()
+    /// Pages to show on their own in two-page spreads, for this chapter.
+    var singlePages: Set<Int> = []
     let endTitle: String
     let nextTitle: String?
     @Binding var page: Int
     var onTapCenter: () -> Void
     var onNextChapter: () -> Void
     var onPreviousChapter: () -> Void
+    /// A long press on a page: the page and its number from 0.
+    var onPageActions: (ImagePage, Int) -> Void = { _, _ in }
+    /// A page that won't load, to open in a web view.
+    var onOpenInWeb: (ImagePage) -> Void = { _ in }
+    /// Apple Pencil asked to start or stop turning pages by itself.
+    var onToggleAutoTurn: () -> Void = {}
 
     func makeUIViewController(context: Context) -> PagedImageReaderController {
         let controller = PagedImageReaderController()
         controller.callbacks = callbacks(context)
+        controller.options = options
         controller.panelByPanel = panelByPanel
         controller.setSpread(allowed: spread, coverAlone: coverAlone)
         controller.load(chapterID: chapterID, pages: pages, start: startPage, rightToLeft: rightToLeft, endTitle: endTitle, nextTitle: nextTitle)
+        controller.setSingles(singlePages)
         return controller
     }
 
     func updateUIViewController(_ controller: PagedImageReaderController, context: Context) {
         controller.callbacks = callbacks(context)
+        controller.options = options
         if controller.chapterID != chapterID {
             controller.setSpread(allowed: spread, coverAlone: coverAlone)
             controller.load(chapterID: chapterID, pages: pages, start: startPage, rightToLeft: rightToLeft, endTitle: endTitle, nextTitle: nextTitle)
+            controller.setSingles(singlePages)
         } else {
+            controller.setSingles(singlePages)
             controller.setRightToLeft(rightToLeft)
             controller.setPanelByPanel(panelByPanel)
             controller.setSpread(allowed: spread, coverAlone: coverAlone)
@@ -51,19 +104,31 @@ struct PagedImageReader: UIViewControllerRepresentable {
             pageChanged: { index in if page != index { page = index } },
             tapCenter: onTapCenter,
             nextChapter: onNextChapter,
-            previousChapter: onPreviousChapter)
+            previousChapter: onPreviousChapter,
+            pageActions: onPageActions,
+            openInWeb: onOpenInWeb,
+            toggleAutoTurn: onToggleAutoTurn)
     }
 }
 
-final class PagedImageReaderController: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+final class PagedImageReaderController: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIPencilInteractionDelegate {
     struct Callbacks {
         var pageChanged: (Int) -> Void = { _ in }
         var tapCenter: () -> Void = {}
         var nextChapter: () -> Void = {}
         var previousChapter: () -> Void = {}
+        var pageActions: (ImagePage, Int) -> Void = { _, _ in }
+        var openInWeb: (ImagePage) -> Void = { _ in }
+        var toggleAutoTurn: () -> Void = {}
     }
 
     var callbacks = Callbacks()
+    var options = PagedReaderOptions() {
+        didSet { optionsChanged(from: oldValue) }
+    }
+    /// Pages the person asked to see on their own in a spread, for this chapter.
+    private var singles: Set<Int> = []
+    private var autoTurnTimer: Timer?
     private(set) var chapterID = ""
     /// The page the reader is on, counting from 0; `pages.count` is the end-of-chapter card.
     /// With two pages on screen it's the later one, so finishing the pair counts both as read.
@@ -83,19 +148,115 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
     private var enteringBackward = false
     private var endTitle = ""
     private var nextTitle: String?
-    private let pageController = UIPageViewController(
+    private var pageController = UIPageViewController(
         transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 12])
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = options.background
+        installPageController()
+        let pencil = UIPencilInteraction()
+        pencil.delegate = self
+        view.addInteraction(pencil)
+    }
+
+    /// Sets up the page controller for sliding or curling pages. Curling is built in to
+    /// UIPageViewController when it's made, so changing it means a new one.
+    private func installPageController() {
+        if pageController.parent != nil {
+            pageController.willMove(toParent: nil)
+            pageController.view.removeFromSuperview()
+            pageController.removeFromParent()
+            pageController = options.curl
+                ? UIPageViewController(transitionStyle: .pageCurl, navigationOrientation: .horizontal,
+                                       options: [.spineLocation: NSNumber(value: (rightToLeft ? UIPageViewController.SpineLocation.max : .min).rawValue)])
+                : UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 12])
+        }
         pageController.dataSource = self
         pageController.delegate = self
+        pageController.view.backgroundColor = options.background
         addChild(pageController)
         pageController.view.frame = view.bounds
         pageController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(pageController.view)
         pageController.didMove(toParent: self)
+        applyGestureOptions()
+        if !chapterID.isEmpty { showCurrentScreen() }
+    }
+
+    /// Swiping can be turned off, leaving taps (and the keyboard) to turn pages. The curl's
+    /// own taps at the edges are always off: the reader's tap zones decide what taps do.
+    private func applyGestureOptions() {
+        for gesture in pageController.gestureRecognizers {
+            if gesture is UITapGestureRecognizer { gesture.isEnabled = false }
+            if gesture is UIPanGestureRecognizer { gesture.isEnabled = options.swipeToTurn }
+        }
+        for case let scroll as UIScrollView in pageController.view.subviews {
+            scroll.isScrollEnabled = options.swipeToTurn
+        }
+    }
+
+    private func optionsChanged(from old: PagedReaderOptions) {
+        guard isViewLoaded else { return }
+        if options.background != old.background {
+            view.backgroundColor = options.background
+            pageController.view.backgroundColor = options.background
+        }
+        if options.curl != old.curl {
+            installPageController()
+        } else if options.swipeToTurn != old.swipeToTurn {
+            applyGestureOptions()
+        }
+        if options.autoTurn != old.autoTurn { scheduleAutoTurn() }
+        let pageLook = options.crop != old.crop || options.zoomEnabled != old.zoomEnabled || options.maxZoom != old.maxZoom
+            || options.doubleTapZoom != old.doubleTapZoom || options.spreadSwap != old.spreadSwap
+            || options.spreadGap != old.spreadGap || options.background != old.background
+        if pageLook, !chapterID.isEmpty { showCurrentScreen() }
+    }
+
+    // MARK: Turning by itself
+
+    private func scheduleAutoTurn() {
+        autoTurnTimer?.invalidate()
+        autoTurnTimer = nil
+        guard options.autoTurn > 0 else { return }
+        let timer = Timer(timeInterval: options.autoTurn, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.autoTurnTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        autoTurnTimer = timer
+    }
+
+    private func autoTurnTick() {
+        // Not while the person is zoomed in on a page or a sheet covers the reader.
+        if let page = pageController.viewControllers?.first as? ZoomingPageController, page.isZoomed { return }
+        guard presentedViewController == nil, view.window != nil else { return }
+        keyStep(1)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        autoTurnTimer?.invalidate()
+        autoTurnTimer = nil
+    }
+
+    // MARK: Apple Pencil
+
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        pencilAction()
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        if squeeze.phase == .ended { pencilAction() }
+    }
+
+    private func pencilAction() {
+        switch options.pencil {
+        case .off: break
+        case .nextPage: keyStep(1)
+        case .autoScroll: callbacks.toggleAutoTurn()
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -112,16 +273,34 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
         self.endTitle = endTitle
         self.nextTitle = nextTitle
         currentIndex = min(max(0, start), pages.count)
+        singles = []
         rebuildScreens()
         prefetch(around: currentIndex)
+        if autoTurnTimer == nil, options.autoTurn > 0 { scheduleAutoTurn() }
     }
 
     func setRightToLeft(_ value: Bool) {
         guard value != rightToLeft else { return }
         rightToLeft = value
-        // Rebuild so swipe directions match.
-        showCurrentScreen()
+        if options.curl {
+            // The curl's spine moves to the other side.
+            installPageController()
+        } else {
+            // Rebuild so swipe directions match.
+            showCurrentScreen()
+        }
     }
+
+    /// The pages shown by themselves in spreads.
+    func setSingles(_ value: Set<Int>) {
+        guard value != singles else { return }
+        singles = value
+        rebuildScreens()
+    }
+
+    func isSingle(_ index: Int) -> Bool { singles.contains(index) }
+
+    var isSpread: Bool { spreadActive }
 
     // MARK: Screens
 
@@ -153,7 +332,7 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
                 i = 1
             }
             while i < pages.count {
-                if i + 1 < pages.count, !isWide(i), !isWide(i + 1) {
+                if i + 1 < pages.count, !isWide(i), !isWide(i + 1), !singles.contains(i), !singles.contains(i + 1) {
                     out.append([i, i + 1])
                     i += 2
                 } else {
@@ -187,6 +366,8 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+        // Back from a full-screen sheet: pages go on turning by themselves.
+        if autoTurnTimer == nil, options.autoTurn > 0, !chapterID.isEmpty { scheduleAutoTurn() }
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -273,7 +454,8 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
             let end = EndCardController(title: endTitle, nextTitle: nextTitle)
             end.screen = screen
             end.onNext = { [weak self] in self?.callbacks.nextChapter() }
-            end.onTap = { [weak self] point, width in self?.handleTap(point, width: width) }
+            end.onTap = { [weak self] point, size in self?.handleTap(point, size: size) }
+            end.view.backgroundColor = options.background
             return end
         }
         let page = ZoomingPageController(pages: indices.map { pages[$0] }, firstNumber: (indices.first ?? 0) + 1)
@@ -281,18 +463,29 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
         page.guided = panelByPanel && indices.count == 1
         page.rightToLeft = rightToLeft
         page.startAtLastPanel = enteringBackward
-        page.onTap = { [weak self] point, width in self?.handleTap(point, width: width) }
+        page.options = options
+        page.onTap = { [weak self] point, size in self?.handleTap(point, size: size) }
+        page.onLongPress = { [weak self] offset in
+            guard let self, self.options.allowsLongPress, indices.indices.contains(offset) else { return }
+            let index = indices[offset]
+            self.callbacks.pageActions(self.pages[index], index)
+        }
+        page.onOpenInWeb = { [weak self] offset in
+            guard let self, indices.indices.contains(offset) else { return }
+            self.callbacks.openInWeb(self.pages[indices[offset]])
+        }
         return page
     }
 
-    private func handleTap(_ point: CGPoint, width: CGFloat) {
-        let zone = point.x / max(width, 1)
+    private func handleTap(_ point: CGPoint, size: CGSize) {
+        let action = TapZones.action(
+            x: point.x / max(size.width, 1), y: point.y / max(size.height, 1),
+            layout: options.tapLayout, invert: options.tapInvert, mirrored: rightToLeft)
         let delta: Int
-        if zone < 0.3 {
-            delta = rightToLeft ? 1 : -1
-        } else if zone > 0.7 {
-            delta = rightToLeft ? -1 : 1
-        } else {
+        switch action {
+        case .next: delta = 1
+        case .previous: delta = -1
+        case .menu:
             callbacks.tapCenter()
             return
         }
@@ -304,7 +497,7 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
 
     private func prefetch(around index: Int) {
         let upcoming = pages.indices.filter { $0 > index && $0 <= index + 4 }.map { pages[$0] }
-        ImageLoader.shared.prefetch(upcoming, width: ZoomingPageController.decodeWidth(view.bounds.width))
+        ImageLoader.shared.prefetch(upcoming, width: ZoomingPageController.decodeWidth(view.bounds.width), crop: options.crop ? .all : .none)
     }
 
     private func screen(of vc: UIViewController) -> Int {
@@ -319,6 +512,10 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
 
     func pageViewController(_ pvc: UIPageViewController, viewControllerAfter vc: UIViewController) -> UIViewController? {
         controller(at: screen(of: vc) + (rightToLeft ? -1 : 1))
+    }
+
+    func pageViewController(_ pvc: UIPageViewController, spineLocationFor orientation: UIInterfaceOrientation) -> UIPageViewController.SpineLocation {
+        rightToLeft ? .max : .min
     }
 
     func pageViewController(_ pvc: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
@@ -337,7 +534,13 @@ final class PagedImageReaderController: UIViewController, UIPageViewControllerDa
 final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
     /// Which of the reader's screens this is.
     var screen = 0
-    var onTap: (CGPoint, CGFloat) -> Void = { _, _ in }
+    var onTap: (CGPoint, CGSize) -> Void = { _, _ in }
+    /// A long press on one of the pages, by its place on this screen.
+    var onLongPress: (Int) -> Void = { _ in }
+    var onOpenInWeb: (Int) -> Void = { _ in }
+    var options = PagedReaderOptions()
+    var isZoomed: Bool { scrollView.zoomScale > 1.01 }
+    private var crop: ImageLoader.Crop { options.crop ? .all : .none }
     /// Panel by panel. Only for a single page.
     var guided = false
     var rightToLeft = true
@@ -358,6 +561,7 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
     private var loadingCount = 0
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let retry = UIButton(type: .system)
+    private let openWeb = UIButton(type: .system)
     private var tasks: [Task<Void, Never>] = []
 
     /// The page that panel by panel works on.
@@ -380,12 +584,13 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = options.background
         scrollView.frame = view.bounds
         scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         scrollView.delegate = self
         scrollView.minimumZoomScale = 1
-        scrollView.maximumZoomScale = 4
+        scrollView.maximumZoomScale = options.zoomEnabled ? options.maxZoom : 1
+        scrollView.pinchGestureRecognizer?.isEnabled = options.zoomEnabled
         scrollView.showsVerticalScrollIndicator = false
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
@@ -412,19 +617,45 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
         retry.translatesAutoresizingMaskIntoConstraints = false
         retry.addTarget(self, action: #selector(load), for: .touchUpInside)
         view.addSubview(retry)
+        // A page the app can't load sometimes opens in a browser, which runs the site's
+        // own scripts and cookies.
+        openWeb.setTitle("Open in web view", for: .normal)
+        openWeb.tintColor = .lightGray
+        openWeb.isHidden = true
+        openWeb.translatesAutoresizingMaskIntoConstraints = false
+        openWeb.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onOpenInWeb(self.failed.min() ?? 0)
+        }, for: .touchUpInside)
+        view.addSubview(openWeb)
         NSLayoutConstraint.activate([
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             retry.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             retry.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            openWeb.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            openWeb.topAnchor.constraint(equalTo: retry.bottomAnchor, constant: 8),
         ])
 
-        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
-        double.numberOfTapsRequired = 2
         let single = UITapGestureRecognizer(target: self, action: #selector(singleTapped(_:)))
-        single.require(toFail: double)
-        view.addGestureRecognizer(double)
+        if options.doubleTapZoom {
+            let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
+            double.numberOfTapsRequired = 2
+            single.require(toFail: double)
+            view.addGestureRecognizer(double)
+        }
         view.addGestureRecognizer(single)
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(longPressed(_:)))
+        press.minimumPressDuration = 0.45
+        view.addGestureRecognizer(press)
+        if pages.count == 1 {
+            imageViews.first?.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: "Page options") { [weak self] _ in
+                    self?.onLongPress(0)
+                    return true
+                },
+            ]
+        }
         load()
     }
 
@@ -445,27 +676,31 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
             imageViews.first?.frame = content.bounds
             return
         }
-        let half = CGSize(width: bounds.width / 2, height: bounds.height)
+        let gap = min(options.spreadGap, bounds.width * 0.1)
+        let half = CGSize(width: (bounds.width - gap) / 2, height: bounds.height)
         for (offset, imageView) in imageViews.enumerated() {
-            // The page read first is on the right when reading right to left.
-            let onLeft = (offset == 0) != rightToLeft
+            // The page read first is on the right when reading right to left, unless the
+            // person swapped them for a book scanned the other way round.
+            let onLeft = ((offset == 0) != rightToLeft) != options.spreadSwap
             var size = half
             if let image = imageView.image, image.size.width > 0, image.size.height > 0 {
                 let scale = min(half.width / image.size.width, half.height / image.size.height)
                 size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
             }
             imageView.frame = CGRect(
-                x: onLeft ? half.width - size.width : half.width, y: (half.height - size.height) / 2,
+                x: onLeft ? half.width - size.width : half.width + gap, y: (half.height - size.height) / 2,
                 width: size.width, height: size.height)
         }
     }
 
     @objc private func load() {
         retry.isHidden = true
+        openWeb.isHidden = true
         failed = []
         let width = Self.decodeWidth(view.bounds.width)
+        let crop = self.crop
         for (offset, page) in pages.enumerated() where imageViews[offset].image == nil {
-            if let hit = ImageLoader.shared.cached(page, width: width) {
+            if let hit = ImageLoader.shared.cached(page, width: width, crop: crop) {
                 show(hit, at: offset)
                 continue
             }
@@ -473,7 +708,7 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
             spinner.startAnimating()
             tasks.append(Task { [weak self] in
                 do {
-                    let loaded = try await ImageLoader.shared.load(page, width: width)
+                    let loaded = try await ImageLoader.shared.load(page, width: width, crop: crop)
                     self?.show(loaded.image, at: offset)
                 } catch {
                     if !Task.isCancelled { self?.failed.insert(offset) }
@@ -494,6 +729,7 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
         guard loadingCount == 0 else { return }
         spinner.stopAnimating()
         retry.isHidden = failed.isEmpty
+        openWeb.isHidden = failed.isEmpty || failed.allSatisfy { pages[$0].url.isFileURL }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -570,7 +806,7 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
             scrollView.setZoomScale(1, animated: true)
             return true
         }
-        scrollView.maximumZoomScale = 8
+        scrollView.maximumZoomScale = max(8, options.maxZoom)
         // Where the image sits inside the image view, which is aspect fit.
         let bounds = imageView.bounds
         let scale = min(bounds.width / max(image.size.width, 1), bounds.height / max(image.size.height, 1))
@@ -590,7 +826,15 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
 
     @objc private func singleTapped(_ gesture: UITapGestureRecognizer) {
         guard guided || scrollView.zoomScale <= 1.01 else { return }
-        onTap(gesture.location(in: view), view.bounds.width)
+        onTap(gesture.location(in: view), view.bounds.size)
+    }
+
+    @objc private func longPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let point = gesture.location(in: content)
+        let offset = imageViews.firstIndex { $0.frame.contains(point) } ?? 0
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        onLongPress(offset)
     }
 
     @objc private func doubleTapped(_ gesture: UITapGestureRecognizer) {
@@ -608,7 +852,7 @@ final class ZoomingPageController: UIViewController, UIScrollViewDelegate {
 final class EndCardController: UIViewController {
     var screen = 0
     var onNext: () -> Void = {}
-    var onTap: (CGPoint, CGFloat) -> Void = { _, _ in }
+    var onTap: (CGPoint, CGSize) -> Void = { _, _ in }
     private let titleText: String
     private let nextTitle: String?
 
@@ -660,7 +904,7 @@ final class EndCardController: UIViewController {
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        onTap(gesture.location(in: view), view.bounds.width)
+        onTap(gesture.location(in: view), view.bounds.size)
     }
 }
 

@@ -12,6 +12,12 @@ struct ImportView: View {
     @State private var choosingFile = false
     @State private var links = ""
     @State private var error: String?
+    /// A backup opened from Files, read as the screen appears.
+    let preloaded: URL?
+
+    init(preloaded: URL? = nil) {
+        self.preloaded = preloaded
+    }
 
     var body: some View {
         Form {
@@ -33,6 +39,15 @@ struct ImportView: View {
             }
         }
         .onDisappear { session.stop() }
+        .task {
+            guard let preloaded, session.items.isEmpty else { return }
+            do {
+                try session.load(fileAt: preloaded)
+                error = nil
+            } catch {
+                self.error = error.readable
+            }
+        }
     }
 
     private var chooser: some View {
@@ -41,7 +56,7 @@ struct ImportView: View {
                 Section {
                     Button { choosingFile = true } label: { Label("Choose a backup file", systemImage: "doc.badge.arrow.up") }
                 } footer: {
-                    Text("A Paperback backup (.pas4) or an Aidoku backup (.aib). Export it from that app's settings, then pick it here.")
+                    Text("A Paperback (.pas4), Aidoku (.aib), Tachiyomi or Mihon (.tachibk) backup. Export it from that app's settings, then pick it here. Categories become shelves, and notes and tracking come along.")
                 }
             }
             Section {

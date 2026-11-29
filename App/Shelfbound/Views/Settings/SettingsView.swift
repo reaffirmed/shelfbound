@@ -1,5 +1,6 @@
 import DownloadKit
 import LibraryKit
+import RepoKit
 import ShelfCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -38,6 +39,16 @@ struct SettingsView: View {
                     Toggle(isOn: $model.settings.keepScreenAwake) {
                         Label { Text("Keep screen awake") } icon: { RowIcon(systemImage: "sun.max", color: Color(hex: "#D9971C")) }
                     }
+                    NavigationLink {
+                        ReaderSettingsView()
+                    } label: {
+                        Label { Text("Reader") } icon: { RowIcon(systemImage: "book.pages", color: Color(hex: "#7A5AF8")) }
+                    }
+                    NavigationLink {
+                        InsightsView()
+                    } label: {
+                        Label { Text("Reading insights") } icon: { RowIcon(systemImage: "chart.bar", color: Color(hex: "#2F8F6A")) }
+                    }
                 }
 
                 Section {
@@ -57,6 +68,11 @@ struct SettingsView: View {
                         ForEach(LibraryGrouping.allCases) { Text($0.label).tag($0) }
                     } label: {
                         Label { Text("Group library by") } icon: { RowIcon(systemImage: "square.stack.3d.up", color: Color(.systemGray)) }
+                    }
+                    NavigationLink {
+                        LibrarySettingsView()
+                    } label: {
+                        Label { Text("Library and updates") } icon: { RowIcon(systemImage: "arrow.triangle.2.circlepath", color: Color(hex: "#3A7BD5")) }
                     }
                 } header: {
                     Text("Library")
@@ -80,8 +96,8 @@ struct SettingsView: View {
                     Text("Import")
                 } footer: {
                     Text(AppFlavor.isAppStore
-                         ? "EPUB, PDF and CBZ files from Files, iCloud Drive or another app. Import library matches a list of links to your sources."
-                         : "EPUB, PDF and CBZ files from Files, iCloud Drive or another app. Import library reads a backup from another reader app, or a list of links.")
+                         ? "EPUB, PDF, CBZ and CBR files from Files, iCloud Drive or another app. Import library matches a list of links to your sources."
+                         : "EPUB, PDF, CBZ and CBR files from Files, iCloud Drive or another app. Import library reads a backup from another reader app, or a list of links.")
                 }
 
                 Section {
@@ -91,8 +107,26 @@ struct SettingsView: View {
                         row("Accounts", icon: "person.crop.circle", color: Color(hex: "#9E2A2B"), value: accountsValue)
                     }
                     .accessibilityIdentifier("settings.accounts")
+                    NavigationLink {
+                        TrackingSettingsView()
+                    } label: {
+                        row("Tracking", icon: "chart.line.uptrend.xyaxis", color: Color(hex: "#3A7BD5"), value: trackingValue)
+                    }
                 } footer: {
-                    Text("Sign in to a site one of your sources supports, to import your lists from it and read works for signed-in users.")
+                    Text("Sign in to a site one of your sources supports, to import your lists from it and read works for signed-in users. Tracking keeps AniList, MyAnimeList or MangaUpdates up to date as you read.")
+                }
+
+                Section {
+                    NavigationLink {
+                        AppearanceSettingsView()
+                    } label: {
+                        row("Appearance", icon: "paintbrush", color: Color(hex: "#C2477B"), value: model.settings.appTheme == .system ? "" : model.settings.appTheme.label)
+                    }
+                    NavigationLink {
+                        PrivacySettingsView()
+                    } label: {
+                        row("Privacy", icon: "lock", color: Color(hex: "#6E6E73"), value: model.settings.incognito ? "Incognito" : model.settings.appLock ? "Locked" : "")
+                    }
                 }
 
                 Section {
@@ -116,6 +150,12 @@ struct SettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(restoring)
+                    NavigationLink {
+                        BackupSyncSettingsView()
+                    } label: {
+                        row("Automatic backups and sync", icon: "icloud", color: Color(hex: "#3A7BD5"),
+                            value: LibrarySyncService.shared.isOn ? "Syncing" : model.settings.autoBackup == .off ? "" : model.settings.autoBackup.label)
+                    }
                 } header: {
                     Text("Backup")
                 } footer: {
@@ -128,6 +168,11 @@ struct SettingsView: View {
                     } label: {
                         row("Downloads", icon: "arrow.down.circle", color: .shelfAccent,
                             value: model.downloads.blockedHosts.isEmpty ? model.downloads.totalBytes.byteString : "Needs a browser check")
+                    }
+                    NavigationLink {
+                        StorageView()
+                    } label: {
+                        row("Storage", icon: "internaldrive", color: Color(.systemGray), value: "")
                     }
                 }
 
@@ -248,12 +293,17 @@ struct SettingsView: View {
         return model.accountSources.isEmpty ? "" : "Not signed in"
     }
 
+    private var trackingValue: String {
+        let count = TrackerKind.allCases.filter { model.trackers.isSignedIn($0) }.count
+        return count == 0 ? "" : count == 1 ? "1 site" : "\(count) sites"
+    }
+
     private var lastCheckFooter: String {
         let interval = model.settings.updateInterval == .manual
             ? "Pull down in the library to check."
             : "iOS decides exactly when background checks run, so they can come later than this. Opening the app always checks."
         guard let last = model.library.lastUpdateCheck else { return interval }
-        return "Last checked \(last.formatted(.relative(presentation: .named))). " + interval
+        return "Last checked \(model.settings.dateStyle.string(last).lowercasedFirst). " + interval
     }
 
     private func row(_ title: String, icon: String, color: Color, value: String, chevron: Bool = false) -> some View {
@@ -270,29 +320,116 @@ struct SettingsView: View {
 @MainActor
 struct InstalledSourcesView: View {
     @Environment(AppModel.self) private var model
+    @State private var updatingAll = false
+
+    private var pinned: [InstalledSource] {
+        model.settings.pinnedSources.compactMap { id in model.installed.first { $0.id == id } }
+    }
 
     var body: some View {
         List {
-            ForEach(model.installed) { source in
-                HStack(spacing: 12) {
-                    SourceIcon(name: source.manifest.name, size: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(source.manifest.name)
-                        Text("v\(source.manifest.version) · \(source.manifest.contentRating.rawValue.capitalized) · \(source.repoURL.host ?? "")")
-                            .font(.caption).foregroundStyle(.secondary)
-                        if source.manifest.has(.links) {
-                            Text("Reads chapter links from \(source.manifest.domains.joined(separator: ", "))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+            if !model.sourceUpdates.isEmpty { updatesSection }
+            if !pinned.isEmpty { pinnedSection }
+            Section {
+                ForEach(model.installed) { source in
+                    SourceRow(source: source)
                 }
+                .onDelete { offsets in offsets.map { model.installed[$0].id }.forEach { model.uninstall($0) } }
+            } header: {
+                if !pinned.isEmpty { Text("All sources") }
             }
-            .onDelete { offsets in offsets.map { model.installed[$0].id }.forEach { model.uninstall($0) } }
+            MutedSitesSection()
         }
         .overlay {
             if model.installed.isEmpty { ContentUnavailableView("No sources installed", systemImage: "puzzlepiece.extension") }
         }
         .navigationTitle("Installed sources")
         .toolbar { EditButton() }
+    }
+
+    private var updatesSection: some View {
+        Section {
+            Button {
+                Task {
+                    updatingAll = true
+                    await model.updateAllSources()
+                    updatingAll = false
+                }
+            } label: {
+                HStack {
+                    Label(updatesTitle, systemImage: "arrow.down.circle")
+                    Spacer()
+                    if updatingAll { ProgressView() }
+                }
+            }
+            .disabled(updatingAll)
+        }
+    }
+
+    private var updatesTitle: String {
+        let count = model.sourceUpdates.count
+        return count == 1 ? "Install 1 update" : "Install \(count) updates"
+    }
+
+    private var pinnedSection: some View {
+        let list = pinned
+        return Section {
+            ForEach(list) { source in
+                Label(source.manifest.name, systemImage: "pin.fill")
+            }
+            .onMove { from, to in
+                // The rows are the pinned sources still installed, so move those and keep
+                // any other saved pins after them.
+                var ids = list.map(\.id)
+                ids.move(fromOffsets: from, toOffset: to)
+                model.settings.pinnedSources = ids + model.settings.pinnedSources.filter { !ids.contains($0) }
+            }
+            .onDelete { offsets in offsets.map { list[$0].id }.forEach { model.togglePin($0) } }
+        } header: {
+            Text("Pinned")
+        } footer: {
+            Text("Pinned sources come first in Discover, Search and searches across sources. Drag to change their order.")
+        }
+    }
+}
+
+/// One installed source: its version, rating and repo, with pin and server settings.
+@MainActor
+private struct SourceRow: View {
+    @Environment(AppModel.self) private var model
+    let source: InstalledSource
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SourceIcon(name: source.manifest.name, size: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(source.manifest.name)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                if source.manifest.has(.links) {
+                    Text("Reads chapter links from " + source.manifest.domains.joined(separator: ", "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if source.manifest.server != nil {
+                NavigationLink { ServerSettingsView(source: source) } label: {
+                    Image(systemName: "server.rack")
+                }
+                .fixedSize()
+                .accessibilityLabel("Server settings for " + source.manifest.name)
+            }
+        }
+        .swipeActions(edge: .leading) {
+            Button { model.togglePin(source.id) } label: {
+                Label(model.isPinned(source.id) ? "Unpin" : "Pin", systemImage: model.isPinned(source.id) ? "pin.slash" : "pin")
+            }
+            .tint(.orange)
+        }
+        .contextMenu { SourceActions(source: source) }
+    }
+
+    private var detail: String {
+        let m = source.manifest
+        return "v\(m.version) · \(m.contentRating.rawValue.capitalized) · \(source.repoURL.host ?? "")"
     }
 }

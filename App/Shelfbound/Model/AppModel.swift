@@ -22,6 +22,26 @@ struct SavedRepo: Codable, Hashable, Identifiable {
     var id: URL { url }
 }
 
+/// A screen a link or a notification asks for, shown over whatever tab is open.
+enum AppScreen: String, Identifiable {
+    case updates, downloads, insights, storage
+    var id: String { rawValue }
+}
+
+/// A search a link asked for.
+struct PendingSearch: Equatable {
+    var query: String
+    var sourceID: String?
+}
+
+/// A web page to open in the in-app browser.
+struct BrowserLink: Identifiable, Equatable {
+    let url: URL
+    /// Sent with the first request, for image hosts that want to know the page asking.
+    var headers: [String: String]? = nil
+    var id: URL { url }
+}
+
 /// A chapter link that no installed source can read.
 struct UnhandledLink: Error, LocalizedError {
     let url: URL
@@ -33,7 +53,7 @@ struct UnhandledLink: Error, LocalizedError {
 @Observable
 final class AppModel {
     static let shared = AppModel()
-    nonisolated static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.0"
+    nonisolated static let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.0"
 
     private(set) var repos: [SavedRepo] = []
     private(set) var installed: [InstalledSource] = []
@@ -62,6 +82,35 @@ final class AppModel {
     var pendingContinue: WorkKey?
     /// A tapped "downloads paused" notification: show the Downloads screen.
     var pendingShowDownloads = false
+    /// The chapter `pendingContinue` should open at, from a `shelfbound://read` link.
+    var pendingChapter: String?
+    /// A screen a link asked for (updates, downloads, insights).
+    var pendingScreen: AppScreen?
+    /// A search a link asked for.
+    var pendingSearch: PendingSearch?
+    /// A site a link asked to open in the in-app browser.
+    var pendingBrowse: BrowserLink?
+    /// What self-hosted server sources were told (address, user name), by source ID and
+    /// field. Secrets are in the Keychain, not here.
+    private(set) var serverValues: [String: [String: String]] = [:]
+    /// Reading time by day on this device, for Reading insights.
+    private(set) var readingLog = ReadingLog()
+    /// The app lock is showing.
+    var isLocked = false
+    /// A Tachiyomi or Mihon backup opened from Files, for the import screen.
+    var pendingImportFile: URL?
+    /// AniList, MyAnimeList and MangaUpdates.
+    @ObservationIgnored let trackers = TrackerService()
+    /// Places read in incognito: the reader keeps its place while it's open, but none of
+    /// it reaches the library or history.
+    @ObservationIgnored private var incognitoPositions: [WorkKey: ReadingPosition] = [:]
+    /// The page last sent to a server that keeps reading progress, per chapter.
+    @ObservationIgnored private var pushedPages: [String: Int] = [:]
+    /// Whether each server secret is saved, by "source/field". See `hasSecret`.
+    @ObservationIgnored private var knownSecrets: [String: Bool] = [:]
+    @ObservationIgnored private var readingLogSave: Task<Void, Never>?
+    /// When the app last went to the background, for the app lock's delay.
+    @ObservationIgnored var backgroundedAt: Date?
     /// Sites the person signed in to, by source ID. The cookies are in the Keychain.
     private(set) var accounts: [String: SavedAccount] = [:]
 
@@ -89,7 +138,7 @@ final class AppModel {
     @ObservationIgnored private let saveQueue = DispatchQueue(label: "app.shelfbound.library-save", qos: .utility)
     @ObservationIgnored private let resolverBox: ResolverBox
     @ObservationIgnored private let widgets = WidgetBridge()
-    /// EPUB, PDF and CBZ files the person imported.
+    /// EPUB, PDF, CBZ and CBR files the person imported.
     @ObservationIgnored let localFiles: LocalFiles?
     /// Files being imported right now, for the progress banner.
     private(set) var importingFiles: [String] = []
@@ -99,6 +148,8 @@ final class AppModel {
         static let settings = "settings"
         static let accounts = "accounts"
         static let signedOutAccounts = "accounts.signedOut"
+        static let servers = "servers"
+        static let lastTab = "lastTab"
     }
 
     private init() {
@@ -107,7 +158,10 @@ final class AppModel {
         localFiles = try? LocalFiles.default()
         let layout = (try? DownloadLayout.default())
             ?? DownloadLayout(root: FileManager.default.temporaryDirectory.appendingPathComponent("Downloads"))
-        let transfer = BackgroundTransfer(staging: layout.staging)
+        // Page downloads from a self-hosted server get its key the way the readers' images do.
+        let transfer = BackgroundTransfer(staging: layout.staging, prepare: { request in
+            ImageLoader.shared.addHostHeaders(to: &request)
+        })
         let monitor = NetworkMonitor()
         let box = ResolverBox()
         let loadedSettings = Self.load(AppSettings.self, Keys.settings, from: .standard) ?? AppSettings()
@@ -132,6 +186,16 @@ final class AppModel {
         library = libraryFile?.load() ?? LibraryState()
         relinkLocalCovers()
         accounts = Self.load([String: SavedAccount].self, Keys.accounts, from: .standard) ?? [:]
+        serverValues = Self.load([String: [String: String]].self, Keys.servers, from: .standard) ?? [:]
+        readingLog = Self.loadReadingLog()
+        // The tab the app opens on.
+        if let start = loadedSettings.startTab.tab {
+            selectedTab = loadedSettings.visibleTabs.contains(start) ? start : loadedSettings.visibleTabs.first ?? .library
+        } else if let key = UserDefaults.standard.string(forKey: Keys.lastTab), let last = AppTab(key: key),
+                  loadedSettings.visibleTabs.contains(last) {
+            selectedTab = last
+        }
+        isLocked = loadedSettings.appLock
         // Each signed-in source gets its own cookie jar, filled from the Keychain. Apps
         // before 0.5.6 put sign-in cookies in the shared store, where every source, reader
         // mode and image request could send them, so take them out of there.
@@ -159,6 +223,7 @@ final class AppModel {
             await manager.start()
         }
         configureRateLimits()
+        for source in installed { registerImageHeaders(for: source.id) }
     }
 
     // MARK: - Repos
@@ -166,20 +231,56 @@ final class AppModel {
     func handle(url: URL) {
         // A file opened with "Open in Shelfbound" or shared from Files.
         if url.isFileURL {
-            Task { await importFiles([url]) }
+            if url.pathExtension.lowercased() == "tachibk" || url.pathExtension.lowercased() == "proto" {
+                pendingImportFile = url
+            } else {
+                Task { await importFiles([url]) }
+            }
             return
         }
-        // shelfbound://add-repo?url=https://example.github.io/repo
-        // shelfbound://open?source=…&work=… from a widget
+        // Tracker sign-ins come back as shelfbound://anilist#access_token=… and the like.
+        if url.scheme == DeepLink.scheme, TrackerService.handles(url) {
+            Task { await trackers.finishSignIn(url) }
+            return
+        }
+        // Widgets' links, from before deep links had their own parser.
         if let key = WidgetSnapshot.workKey(from: url) {
             pendingOpen = key
             return
         }
-        guard url.scheme == "shelfbound", url.host == "add-repo",
-              let target = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "url" })?.value
-        else { return }
-        pendingRepoLink = RepoLink(url: target)
+        guard let link = DeepLink.parse(url) else { return }
+        open(link)
+    }
+
+    /// Goes where a `shelfbound://` link points.
+    func open(_ link: DeepLink) {
+        switch link {
+        case let .addRepo(target):
+            pendingRepoLink = RepoLink(url: target)
+        case let .open(key):
+            pendingOpen = key
+        case let .read(key, chapterID):
+            pendingChapter = chapterID
+            pendingContinue = key
+        case let .search(query, sourceID):
+            selectedTab = .search
+            pendingSearch = PendingSearch(query: query, sourceID: sourceID)
+        case let .tab(tab):
+            selectedTab = AppTab(tab)
+        case .updates:
+            pendingScreen = .updates
+        case .downloads:
+            pendingScreen = .downloads
+        case .insights:
+            pendingScreen = .insights
+        case let .browse(url):
+            pendingBrowse = BrowserLink(url: url)
+        }
+    }
+
+    /// The tab showing changed: remember it for "open on the last tab used".
+    func tabChanged(_ tab: AppTab) {
+        defaults.set(tab.key, forKey: Keys.lastTab)
     }
 
     func fetchIndex(for input: String) async throws -> (URL, RepoIndex) {
@@ -227,6 +328,7 @@ final class AppModel {
             sourceUpdates[entry.id] = nil
             installed = store?.installed() ?? []
             configureRateLimits()
+            registerImageHeaders(for: entry.id)
         } catch {
             report(error)
         }
@@ -241,8 +343,44 @@ final class AppModel {
         runtimes[id]?.close()
         runtimes[id] = nil
         forgetListings(of: id)
+        // A server source's key stops going out with images. Its address and key stay
+        // saved, as sign-ins do, so installing it again picks up where it was.
+        if let address = serverAddress(for: id) { ImageLoader.shared.setHeaders(nil, forServer: address) }
         try? store?.remove(id)
         installed = store?.installed() ?? []
+        settings.pinnedSources.removeAll { $0 == id }
+    }
+
+    /// Installs every source update the last repo check found.
+    func updateAllSources() async {
+        for id in sourceUpdates.keys.sorted() { await updateSource(id) }
+    }
+
+    // MARK: - Pinned sources
+
+    func isPinned(_ sourceID: String) -> Bool { settings.pinnedSources.contains(sourceID) }
+
+    func togglePin(_ sourceID: String) {
+        if isPinned(sourceID) {
+            settings.pinnedSources.removeAll { $0 == sourceID }
+        } else {
+            settings.pinnedSources.append(sourceID)
+        }
+    }
+
+    /// Pinned sources first, in the person's order, then the rest as they were.
+    func pinnedFirst(_ sources: [InstalledSource]) -> [InstalledSource] {
+        guard !settings.pinnedSources.isEmpty else { return sources }
+        // Settings from a backup or another device can repeat an ID; the first place counts.
+        let order = Dictionary(settings.pinnedSources.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return sources.enumerated().sorted { a, b in
+            switch (order[a.element.id], order[b.element.id]) {
+            case let (x?, y?): x < y
+            case (_?, nil): true
+            case (nil, _?): false
+            case (nil, nil): a.offset < b.offset
+            }
+        }.map(\.element)
     }
 
     func isInstalled(_ entry: RepoEntry) -> InstalledSource? {
@@ -261,9 +399,10 @@ final class AppModel {
     func runtime(for sourceID: String) throws -> SourceRuntime {
         if let runtime = runtimes[sourceID] { return runtime }
         guard let store else { throw SourceError.unavailable }
+        let package = try store.package(for: sourceID)
         let runtime = try SourceRuntime(
-            package: try store.package(for: sourceID), network: network,
-            settings: runtimeSettings(for: sourceID))
+            package: package, network: network,
+            settings: runtimeSettings(for: sourceID), extraDomains: serverDomains(for: package.manifest))
         runtimes[sourceID] = runtime
         return runtime
     }
@@ -271,7 +410,94 @@ final class AppModel {
     private func runtimeSettings(for sourceID: String) -> [String: String] {
         var values = ["maxRating": settings.maxRating.rawValue]
         if let account = accounts[sourceID] { values["account"] = account.username }
+        if let server = manifest(for: sourceID)?.server {
+            for field in server.fields {
+                let raw = field.type == .secret ? SecretStore.load(field.id, for: sourceID) : serverValues[sourceID]?[field.id]
+                guard let raw, !raw.isEmpty else { continue }
+                values[field.id] = field.type == .url ? ServerConfig.normalized(raw) : raw
+            }
+        }
         return values
+    }
+
+    /// The host of a self-hosted server's address, which its source may reach.
+    private func serverDomains(for manifest: SourceManifest) -> [String] {
+        guard let field = manifest.server?.addressField,
+              let address = serverValues[manifest.id]?[field.id], let host = ServerConfig.host(of: address) else { return [] }
+        return [host]
+    }
+
+    // MARK: - Self-hosted servers
+
+    /// What the person typed for a server source's field. Secrets read back as empty.
+    func serverValue(_ fieldID: String, for sourceID: String) -> String {
+        serverValues[sourceID]?[fieldID] ?? ""
+    }
+
+    func hasSecret(_ fieldID: String, for sourceID: String) -> Bool {
+        // Remembered, since source rows ask on every draw and the Keychain is slow to answer.
+        let id = sourceID + "/" + fieldID
+        if let known = knownSecrets[id] { return known }
+        let has = SecretStore.load(fieldID, for: sourceID)?.isEmpty == false
+        knownSecrets[id] = has
+        return has
+    }
+
+    /// Whether every required field of a server source is filled in.
+    func isServerConfigured(_ sourceID: String) -> Bool {
+        guard let server = manifest(for: sourceID)?.server else { return true }
+        return server.fields.allSatisfy { field in
+            guard field.required ?? (field.type == .url) else { return true }
+            return field.type == .secret ? hasSecret(field.id, for: sourceID) : !serverValue(field.id, for: sourceID).isEmpty
+        }
+    }
+
+    /// Saves a server source's fields and starts it again. `secrets` left empty keep the saved one.
+    func saveServer(_ sourceID: String, values: [String: String], secrets: [String: String]) {
+        // The key stops going to the old address when the address changes.
+        if let old = serverAddress(for: sourceID) { ImageLoader.shared.setHeaders(nil, forServer: old) }
+        var stored = serverValues[sourceID] ?? [:]
+        for (id, value) in values { stored[id] = value.trimmingCharacters(in: .whitespacesAndNewlines) }
+        serverValues[sourceID] = stored
+        for (id, secret) in secrets where !secret.isEmpty { SecretStore.save(secret, id, for: sourceID) }
+        knownSecrets = knownSecrets.filter { !$0.key.hasPrefix(sourceID + "/") }
+        save(serverValues, as: Keys.servers)
+        restartRuntime(sourceID)
+        registerImageHeaders(for: sourceID)
+    }
+
+    /// Lets covers and pages from a server source's own address carry its key.
+    private func registerImageHeaders(for sourceID: String) {
+        guard let address = serverAddress(for: sourceID), let server = manifest(for: sourceID)?.server else { return }
+        let values = runtimeSettings(for: sourceID)
+        ImageLoader.shared.setHeaders(server.filledImageHeaders(values), query: server.filledImageQuery(values), forServer: address)
+    }
+
+    /// The server's address as a link, from what the person typed.
+    private func serverAddress(for sourceID: String) -> URL? {
+        guard let field = manifest(for: sourceID)?.server?.addressField,
+              let typed = serverValues[sourceID]?[field.id], ServerConfig.host(of: typed) != nil else { return nil }
+        return URL(string: ServerConfig.normalized(typed))
+    }
+
+    func forgetServer(_ sourceID: String) {
+        if let address = serverAddress(for: sourceID) { ImageLoader.shared.setHeaders(nil, forServer: address) }
+        serverValues[sourceID] = nil
+        if let server = manifest(for: sourceID)?.server {
+            for field in server.fields where field.type == .secret { SecretStore.delete(field.id, for: sourceID) }
+        }
+        knownSecrets = knownSecrets.filter { !$0.key.hasPrefix(sourceID + "/") }
+        save(serverValues, as: Keys.servers)
+        restartRuntime(sourceID)
+    }
+
+    /// Asks the server whether the saved address and key work.
+    func checkServer(_ sourceID: String) async throws -> String {
+        restartRuntime(sourceID)
+        let runtime = try runtime(for: sourceID)
+        if let line = try await runtime.checkServer() { return line }
+        _ = try await runtime.search(query: "", page: 1)
+        return "Connected."
     }
 
     /// Starts the source again, so it sees changed settings such as who is signed in.
@@ -464,9 +690,9 @@ final class AppModel {
         listingCache = listingCache.filter { !$0.key.hasPrefix(sourceID + "/") }
     }
 
-    /// Installed sources the content filter allows, without link-only helpers.
+    /// Installed sources the rating setting allows, pinned ones first.
     var visibleSources: [InstalledSource] {
-        installed.filter { $0.manifest.contentRating <= settings.maxRating }
+        pinnedFirst(installed.filter { $0.manifest.contentRating <= settings.maxRating })
     }
 
     var searchableSources: [InstalledSource] {
@@ -492,7 +718,16 @@ final class AppModel {
     func readingMode(_ record: WorkRecord) -> ReadingMode {
         if record.format.isText { return .text }
         if let mode = record.settings.readingMode { return mode }
+        // A manga source listing a webtoon: its tags say so.
+        if settings.webtoonFromTags, let mode = FormatDetector.readingMode(tags: record.allTags, format: record.format) {
+            return mode
+        }
         return record.format == .manga ? settings.pagedDirection : record.format.defaultReadingMode
+    }
+
+    /// Whether image readers trim page margins for this work.
+    func cropBorders(for key: WorkKey) -> Bool {
+        library[key]?.settings.cropBorders ?? settings.cropBorders
     }
 
     func format(for summary: WorkSummary, sourceID: String) -> WorkFormat {
@@ -522,13 +757,19 @@ final class AppModel {
         library.upsert(
             key: key, summary: existing?.summary ?? summary, work: work,
             format: existing?.format ?? format(for: summary, sourceID: key.sourceID))
-        library.update(key) { record in _ = UpdateChecker.apply(chapters, to: &record) }
+        let keepsProgress = manifest(for: key.sourceID)?.has(.progress) == true && !settings.incognito
+        library.update(key) { record in
+            _ = UpdateChecker.apply(chapters, to: &record)
+            if keepsProgress { UpdateChecker.applySiteProgress(to: &record) }
+        }
         scheduleSave()
+        if keepsProgress { refreshBadge() }
     }
 
     func toggleLibrary(_ key: WorkKey) {
         guard let record = library[key] else { return }
         library.setInLibrary(key, !record.inLibrary)
+        if record.inLibrary { CustomCovers.remove(record.customCover); library.update(key) { $0.customCover = nil } }
         setSkippedBySync(key, record.inLibrary)
         if !record.inLibrary { Notifications.requestPermissionIfNeeded() }
         scheduleSave()
@@ -540,10 +781,58 @@ final class AppModel {
         scheduleSave()
     }
 
+    /// Changes the person's own choices for a work (settings, note, tracking), marking it
+    /// changed so sync knows this copy is newer.
+    func changeRecord(_ key: WorkKey, _ change: (inout WorkRecord) -> Void) {
+        library.update(key) { record in
+            change(&record)
+            record.changedAt = Date()
+        }
+        scheduleSave()
+    }
+
+    func setNote(_ note: String, for key: WorkKey) {
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        changeRecord(key) { $0.note = trimmed.isEmpty ? nil : trimmed }
+    }
+
+    /// Uses a picture the person chose as the work's cover. Returns false when it isn't an image.
+    @discardableResult
+    func setCustomCover(_ data: Data, for key: WorkKey) -> Bool {
+        guard let image = UIImage(data: data) else { return false }
+        // Big enough for the cover viewer, small enough to back up.
+        let longest: CGFloat = 1400
+        let scale = min(1, longest / max(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let jpeg = resized.jpegData(compressionQuality: 0.85), let name = try? CustomCovers.save(jpeg) else { return false }
+        let old = library[key]?.customCover
+        changeRecord(key) { $0.customCover = name }
+        CustomCovers.remove(old)
+        widgets.update(library: library, badge: settings.badgeNewChapters)
+        return true
+    }
+
+    func clearCustomCover(for key: WorkKey) {
+        let old = library[key]?.customCover
+        changeRecord(key) { $0.customCover = nil }
+        CustomCovers.remove(old)
+    }
+
+    func setSkipUpdates(_ skip: Bool, for keys: [WorkKey]) {
+        for key in keys { changeRecord(key) { $0.skipUpdates = skip ? true : nil } }
+    }
+
     /// Called by the readers as the person reads. The place is kept aside and reaches the
     /// library when reading pauses (with the save that follows), or every few seconds
     /// during a long unbroken scroll.
     func savePosition(_ position: ReadingPosition, for key: WorkKey) {
+        if settings.incognito {
+            incognitoPositions[key] = position
+            return
+        }
         livePositions[key] = position
         if Date().timeIntervalSince(lastPositionFlush) >= 5 { flushPositions() }
         scheduleSave()
@@ -551,7 +840,58 @@ final class AppModel {
 
     /// The work's place, counting what an open reader has reported since the last save.
     func currentPosition(for key: WorkKey) -> ReadingPosition? {
-        livePositions[key] ?? library[key]?.position
+        incognitoPositions[key] ?? livePositions[key] ?? library[key]?.position
+    }
+
+    /// The reader finished a chapter. Incognito leaves no trace of it.
+    func readerFinished(_ chapterID: String, in key: WorkKey, words: Int = 0, pages: Int = 0) {
+        guard !settings.incognito else { return }
+        markRead(chapterID, in: key)
+        readingLog.addChapter(words: words, pages: pages)
+        scheduleReadingLogSave()
+    }
+
+    /// Reading time from an open reader, in seconds since its last report.
+    func logReadingTime(_ seconds: TimeInterval, for key: WorkKey) {
+        guard !settings.incognito, seconds > 0 else { return }
+        readingLog.addTime(seconds, work: key)
+        scheduleReadingLogSave()
+    }
+
+    private static var readingLogURL: URL? {
+        try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            .appendingPathComponent("reading-log.json")
+    }
+
+    private static func loadReadingLog() -> ReadingLog {
+        guard let url = readingLogURL, let data = try? Data(contentsOf: url),
+              let log = try? JSONDecoder().decode(ReadingLog.self, from: data) else { return ReadingLog() }
+        return log
+    }
+
+    private func scheduleReadingLogSave() {
+        readingLogSave?.cancel()
+        readingLogSave = Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            saveReadingLog()
+        }
+    }
+
+    func saveReadingLog() {
+        guard let url = Self.readingLogURL, let data = try? JSONEncoder().encode(readingLog) else { return }
+        saveQueue.async { try? data.write(to: url, options: .atomic) }
+    }
+
+    /// Readings from other devices, merged in by sync.
+    func setReadingLog(_ log: ReadingLog) {
+        readingLog = log
+        saveReadingLog()
+    }
+
+    /// Incognito turned off: what was read in it is forgotten.
+    func leaveIncognito() {
+        incognitoPositions.removeAll()
     }
 
     /// Moves the readers' latest places into the library.
@@ -560,7 +900,23 @@ final class AppModel {
         guard !livePositions.isEmpty else { return }
         let pending = livePositions
         livePositions = [:]
-        for (key, position) in pending { library.savePosition(position, for: key) }
+        for (key, position) in pending {
+            library.savePosition(position, for: key)
+            pushPageProgress(position, for: key)
+        }
+    }
+
+    /// Tells a server that keeps reading progress (Komga, Kavita) which page the person is
+    /// on, at most every few seconds, so another reader picks up from there.
+    private func pushPageProgress(_ position: ReadingPosition, for key: WorkKey) {
+        guard let page = position.page, !settings.incognito, manifest(for: key.sourceID)?.has(.progress) == true,
+              library[key]?.isRead(position.chapterID) != true else { return }
+        let id = key.id + "#" + position.chapterID
+        guard pushedPages[id] != page, let runtime = try? runtime(for: key.sourceID) else { return }
+        pushedPages[id] = page
+        Task {
+            try? await runtime.setReadProgress(workID: key.workID, chapterID: position.chapterID, page: page, pageCount: nil, read: false)
+        }
     }
 
     func markRead(_ chapterID: String, in key: WorkKey, _ read: Bool = true) {
@@ -568,16 +924,51 @@ final class AppModel {
         let changed = library.markRead(chapterID, in: key, read)
         scheduleSave()
         refreshBadge()
-        guard read, changed else { return }
+        guard changed else { return }
+        readingChanged(key, chapterIDs: [chapterID], read: read)
+        guard read else { return }
         let ref = ChapterRef(work: key, chapterID: chapterID)
         Task { await downloadManager.markRead(ref) }
         if let record = library[key] { downloadAhead(record) }
     }
 
     func markReadThrough(_ chapterID: String, in key: WorkKey) {
+        let before = library[key]?.readChapterIDs ?? []
         library.markReadThrough(chapterID, in: key)
         scheduleSave()
         refreshBadge()
+        let added = (library[key]?.readChapterIDs ?? []).subtracting(before)
+        if !added.isEmpty { readingChanged(key, chapterIDs: Array(added), read: true) }
+    }
+
+    /// Marks several chapters read or unread at once, for selections in the chapter list.
+    func setRead(_ chapterIDs: [String], in key: WorkKey, _ read: Bool) {
+        flushPositions()
+        var changed: [String] = []
+        for id in chapterIDs where library.markRead(id, in: key, read) { changed.append(id) }
+        scheduleSave()
+        refreshBadge()
+        guard !changed.isEmpty else { return }
+        readingChanged(key, chapterIDs: changed, read: read)
+        if read {
+            for id in changed { Task { await downloadManager.markRead(ChapterRef(work: key, chapterID: id)) } }
+        }
+    }
+
+    /// Tells trackers and self-hosted servers what changed.
+    private func readingChanged(_ key: WorkKey, chapterIDs: [String], read: Bool) {
+        guard !settings.incognito, let record = library[key] else { return }
+        if settings.trackAutomatically, !(record.trackers ?? [:]).isEmpty {
+            Task { await trackers.pushProgress(for: key) }
+        }
+        if manifest(for: key.sourceID)?.has(.progress) == true, let runtime = try? runtime(for: key.sourceID) {
+            let ids = chapterIDs
+            Task {
+                for id in ids {
+                    try? await runtime.setReadProgress(workID: key.workID, chapterID: id, page: nil, pageCount: nil, read: read)
+                }
+            }
+        }
     }
 
     /// The text style for a work: its own, if it has one, else the app's.
@@ -675,6 +1066,16 @@ final class AppModel {
 
     func deleteShelf(_ id: UUID) {
         library.removeShelf(id)
+        scheduleSave()
+    }
+
+    func updateShelf(_ id: UUID, _ change: (inout CustomShelf) -> Void) {
+        library.updateShelf(id, change)
+        scheduleSave()
+    }
+
+    func moveShelves(from source: IndexSet, to destination: Int) {
+        library.moveShelves(from: source, to: destination)
         scheduleSave()
     }
 
@@ -794,7 +1195,7 @@ final class AppModel {
 
     // MARK: - Imported files
 
-    /// Imports EPUB, PDF and CBZ files into the library. Opens the work when it's just one.
+    /// Imports EPUB, PDF, CBZ and CBR files into the library. Opens the work when it's just one.
     func importFiles(_ urls: [URL]) async {
         guard let localFiles else { return }
         var imported: [WorkKey] = []
@@ -911,12 +1312,26 @@ final class AppModel {
         }
         downloads = snapshot
         widgets.update(downloads: snapshot)
-        if !newlyBlocked.isEmpty, UIApplication.shared.applicationState != .active {
-            Notifications.postVerificationNeeded(hosts: newlyBlocked.sorted())
+        let alerting = newlyBlocked.filter { !isVerificationMuted($0) }
+        if !alerting.isEmpty, UIApplication.shared.applicationState != .active {
+            Notifications.postVerificationNeeded(hosts: alerting.sorted())
         }
     }
 
     // MARK: - Browser checks
+
+    /// Whether `host`'s bot checks are kept quiet: no sheet pops up by itself and no
+    /// notification is sent. The person can still verify from the error or the queue.
+    func isVerificationMuted(_ host: String) -> Bool {
+        let host = host.lowercased()
+        return settings.mutedVerificationHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    func setVerificationMuted(_ host: String, _ muted: Bool) {
+        let host = host.lowercased()
+        settings.mutedVerificationHosts.removeAll { $0 == host }
+        if muted { settings.mutedVerificationHosts.append(host) }
+    }
 
     /// The person passed `host`'s bot check in the browser sheet.
     func didVerify(host: String) {
@@ -928,32 +1343,50 @@ final class AppModel {
     // MARK: - Update checks
 
     /// Checks library works for new chapters, queues automatic downloads, and returns what it found.
+    ///
+    /// With no `keys`, works the update rules leave out (finished, not started, chosen
+    /// works and shelves) are skipped unless `force` is set. Named `keys` are always checked.
     @discardableResult
-    func checkForUpdates(only keys: Set<WorkKey>? = nil) async -> UpdateReport {
+    func checkForUpdates(only keys: Set<WorkKey>? = nil, force: Bool = false) async -> UpdateReport {
         guard !isCheckingUpdates else { return lastReport ?? UpdateReport() }
         isCheckingUpdates = true
         defer { isCheckingUpdates = false }
         if keys == nil { await syncAccountLists() }
+        let targets = keys ?? (force ? Set(library.library.map(\.key)) : UpdatePolicy.targets(library, rules: settings.updateRules))
 
         var runtimesBySource: [String: SourceRuntime] = [:]
-        for source in Set(library.library.map(\.key.sourceID)) {
+        for source in Set(targets.map(\.sourceID)) {
             runtimesBySource[source] = try? runtime(for: source)
         }
         let snapshot = runtimesBySource
         // Imported files never change, so their chapter list is the one already saved.
         let localChapters = Dictionary(uniqueKeysWithValues: library.library
             .filter { LocalBooks.isLocal($0.key) }.map { ($0.key, $0.chapters) })
-        let (next, report) = await UpdateChecker.check(library, only: keys) { key in
+        let details = settings.refreshDetailsOnUpdate ? WorkDetailsBox() : nil
+        let (next, report) = await UpdateChecker.check(library, only: targets) { key in
             if let chapters = localChapters[key] { return chapters }
             guard let runtime = snapshot[key.sourceID] else { throw SourceError.unavailable }
+            if let details {
+                // New covers, titles and status, when the person asked for them.
+                if let work = try? await runtime.getWork(id: key.workID) { await details.set(work, for: key) }
+            }
             return try await runtime.getChapters(workID: key.workID)
         }
+        let works = await details?.all ?? [:]
         // Keep anything the user changed while the check ran; take only the chapter lists.
-        for record in next.library {
+        for record in next.library where targets.contains(record.key) {
             library.update(record.key) { current in
                 current.chapters = record.chapters
                 current.newChapterIDs = record.newChapterIDs.filter { !current.readChapterIDs.contains($0) }
+                current.newChapterFoundAt = record.newChapterFoundAt?.filter { current.newChapterIDs.contains($0.key) }
+                current.lastNewChapterAt = record.lastNewChapterAt
                 current.lastCheckedAt = record.lastCheckedAt
+                if let work = works[record.key] {
+                    current.work = work
+                    current.summary = work.summary.mergingCover(current.summary)
+                }
+                // A server that keeps reading progress: what it has as read is read here too.
+                UpdateChecker.applySiteProgress(to: &current)
             }
         }
         library.lastUpdateCheck = next.lastUpdateCheck
@@ -965,6 +1398,28 @@ final class AppModel {
             download(found.newChapters, of: record, automatic: true)
         }
         refreshBadge()
+        return report
+    }
+
+    /// Checks one shelf's works, including any the rules would skip.
+    @discardableResult
+    func checkShelf(_ id: UUID) async -> UpdateReport {
+        guard let shelf = shelves.first(where: { $0.id == id }) else { return UpdateReport() }
+        let keys = Set(shelf.workIDs.compactMap { library.records[$0]?.key })
+        return await checkForUpdates(only: keys, force: true)
+    }
+
+    /// Checks again the works the last check couldn't reach.
+    @discardableResult
+    func retryFailedUpdates() async -> UpdateReport {
+        guard let failed = lastReport?.failures.keys, !failed.isEmpty else { return lastReport ?? UpdateReport() }
+        let previous = lastReport
+        var report = await checkForUpdates(only: Set(failed), force: true)
+        // Keep the earlier finds, so the summary still shows them.
+        if let previous {
+            report.found = (previous.found.filter { !report.found.map(\.key).contains($0.key) } + report.found).sorted { $0.title < $1.title }
+            lastReport = report
+        }
         return report
     }
 
@@ -983,6 +1438,9 @@ final class AppModel {
 
     private func settingsChanged(from old: AppSettings) {
         save(settings, as: Keys.settings)
+        if old.incognito && !settings.incognito { leaveIncognito() }
+        if settings.appTheme != old.appTheme || settings.pureBlack != old.pureBlack { AppearanceController.apply(settings) }
+        if settings.showTabLabels != old.showTabLabels { AppearanceController.applyTabLabels(settings.showTabLabels) }
         if settings.downloads != old.downloads {
             let next = settings.downloads
             Task { await downloadManager.update(settings: next) }
@@ -997,22 +1455,60 @@ final class AppModel {
         if settings.badgeNewChapters != old.badgeNewChapters { refreshBadge() }
     }
 
+    // MARK: - Sync
+
+    /// The library with every open reader's latest place in it, for sync to write.
+    func libraryForSync() -> LibraryState {
+        flushPositions()
+        return library
+    }
+
+    /// The library merged with other devices' copies.
+    func applySynced(_ merged: LibraryState) {
+        flushPositions()
+        guard merged != library else { return }
+        library = merged
+        scheduleSave()
+        refreshBadge()
+        widgets.update(library: library, badge: settings.badgeNewChapters)
+    }
+
     // MARK: - Backup
 
     func makeBackup() throws -> Data {
+        try LibraryBackup.encoder().encode(backupSnapshot())
+    }
+
+    /// What a backup holds, as it is right now. Turning it into a file is the slow part,
+    /// which automatic backups do off the main thread.
+    func backupSnapshot() -> LibraryBackup {
+        // An open reader's latest place belongs in the backup too.
+        flushPositions()
         var state = library
         state.records = state.records.filter {
             $0.value.inLibrary || $0.value.lastReadAt != nil || !$0.value.glossary.isEmpty || !($0.value.highlights ?? []).isEmpty
         }
-        let backup = LibraryBackup(library: state, settings: settings, repos: repos, sources: installed.map(\.id))
-        return try LibraryBackup.encoder().encode(backup)
+        var backup = LibraryBackup(library: state, settings: settings, repos: repos, sources: installed.map(\.id))
+        // Covers the person picked are files, so they travel inside the backup.
+        var covers: [String: Data] = [:]
+        for record in state.records.values {
+            if let name = record.customCover, let data = try? Data(contentsOf: CustomCovers.url(for: name)) { covers[name] = data }
+        }
+        backup.covers = covers.isEmpty ? nil : covers
+        return backup
     }
 
     /// Merges a backup into this install: its works replace the same works here (others
     /// stay), its repos are added, and its sources are installed again from those repos.
     func restore(_ backup: LibraryBackup) async -> RestoreReport {
         var report = RestoreReport()
-        for (id, record) in backup.library.records {
+        for (name, data) in backup.covers ?? [:] where !name.contains("/") && !CustomCovers.exists(name) {
+            try? FileManager.default.createDirectory(at: CustomCovers.folder, withIntermediateDirectories: true)
+            try? data.write(to: CustomCovers.url(for: name), options: .atomic)
+        }
+        for (id, var record) in backup.library.records {
+            // A cover is a file name in the covers folder, never a path out of it.
+            if let cover = record.customCover, cover.contains("/") || !CustomCovers.exists(cover) { record.customCover = nil }
             library.records[id] = record
             report.works += 1
         }
@@ -1099,6 +1595,22 @@ final class AppModel {
 
     private static func load<T: Decodable>(_ type: T.Type, _ key: String, from defaults: UserDefaults) -> T? {
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+}
+
+/// Work pages fetched during an update check, gathered from its parallel fetches.
+private actor WorkDetailsBox {
+    private(set) var all: [WorkKey: Work] = [:]
+    func set(_ work: Work, for key: WorkKey) { all[key] = work }
+}
+
+extension WorkSummary {
+    /// The source's fresh summary, keeping the old cover if the new one has none.
+    fileprivate func mergingCover(_ old: WorkSummary) -> WorkSummary {
+        var s = self
+        if s.coverURL == nil { s.coverURL = old.coverURL }
+        if s.blurb == nil { s.blurb = old.blurb }
+        return s
     }
 }
 

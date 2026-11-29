@@ -46,6 +46,18 @@ public struct WorkSettings: Codable, Sendable, Hashable {
     public var twoPageSpread: Bool?
     /// Two-page spreads: the first page stands alone, as a cover does. Nil is on.
     public var spreadCoverAlone: Bool?
+    /// Groups in the order the person prefers them, for chapters several groups posted.
+    /// The first one listed wins. Nil falls back to `preferredGroup`.
+    public var groupPriority: [String]?
+    /// Groups whose chapters are left out of the list and the reader.
+    public var hiddenGroups: [String]?
+    /// Every group's copy of a chapter, instead of one per chapter number.
+    public var showAllGroups: Bool?
+    /// Image readers: trims plain white or black margins. Nil follows the app setting.
+    public var cropBorders: Bool?
+
+    /// The groups in order of preference.
+    public var groupOrder: [String] { groupPriority ?? preferredGroup.map { [$0] } ?? [] }
 
     public init(readingMode: ReadingMode? = nil, autoDownload: Bool? = nil, skipNotes: Bool = false, preferredGroup: String? = nil) {
         self.readingMode = readingMode
@@ -75,6 +87,22 @@ public struct WorkRecord: Codable, Sendable, Hashable, Identifiable {
     public var glossary: [GlossaryEntry]
     /// Passages marked in text chapters. Optional so library files from before highlights still load.
     public var highlights: [Highlight]?
+    // The rest are optional for the same reason.
+    /// The person's own note about the work.
+    public var note: String?
+    /// A cover the person picked, as a file name in `CustomCovers.folder`.
+    public var customCover: String?
+    /// Left out of update checks until the person checks it by hand.
+    public var skipUpdates: Bool?
+    /// When library membership, settings, the note or tracking last changed, so sync
+    /// can tell which device's copy is newer.
+    public var changedAt: Date?
+    /// When update checks found each chapter in `newChapterIDs`, for the updates feed.
+    public var newChapterFoundAt: [String: Date]?
+    /// When an update check last found new chapters.
+    public var lastNewChapterAt: Date?
+    /// Entries on tracking sites (AniList, MyAnimeList, MangaUpdates), by tracker ID.
+    public var trackers: [String: TrackerLink]?
 
     public var id: String { key.id }
 
@@ -92,7 +120,9 @@ public struct WorkRecord: Codable, Sendable, Hashable, Identifiable {
 
     public var title: String { work?.title ?? summary.title }
     public var authors: [String] { work?.authors ?? summary.authors }
-    public var coverURL: URL? { work?.coverURL ?? summary.coverURL }
+    /// The person's own cover when they picked one, else the source's.
+    public var coverURL: URL? { customCover.map(CustomCovers.url(for:)) ?? sourceCoverURL }
+    public var sourceCoverURL: URL? { work?.coverURL ?? summary.coverURL }
     public var fandoms: [String] { work?.fandoms ?? summary.fandoms ?? [] }
 
     public var readingMode: ReadingMode {
@@ -100,12 +130,52 @@ public struct WorkRecord: Codable, Sendable, Hashable, Identifiable {
         return settings.readingMode ?? format.defaultReadingMode
     }
 
-    /// Chapters in reading order, with one chapter per number when several groups posted it.
+    /// Chapters in reading order, with one chapter per number when several groups posted
+    /// it, and without groups the person hid.
     public var readingOrder: [Chapter] {
-        ChapterOrder.readingOrder(chapters, preferredGroup: settings.preferredGroup)
+        ChapterOrder.readingOrder(
+            chapters, priority: settings.groupOrder, hidden: Set(settings.hiddenGroups ?? []),
+            allGroups: settings.showAllGroups ?? false)
     }
 
+    /// Every tag-like label on the work: tags, categories, genres.
+    public var allTags: [String] {
+        (work?.tags ?? summary.tags ?? []) + (work?.categories ?? [])
+    }
+
+    /// Linked to at least one tracking site.
+    public var isTracked: Bool { !(trackers ?? [:]).isEmpty }
+
+    public var trackerLinks: [TrackerLink] {
+        (trackers ?? [:]).values.sorted { $0.tracker < $1.tracker }
+    }
+
+    /// Something left to read: a chapter in reading order that isn't read.
+    public var hasUnread: Bool {
+        // Reading order only leaves chapters out when groups posted the same one, so the
+        // list is sorted and thinned only then. The library asks this of every work.
+        let anyUnread = chapters.contains { !readChapterIDs.contains($0.id) }
+        guard anyUnread, hasGroups else { return anyUnread }
+        return readingOrder.contains { !readChapterIDs.contains($0.id) }
+    }
+
+    private var hasGroups: Bool { chapters.contains { $0.group != nil } }
+
+    /// Opened or marked: some chapter read, or a place saved.
+    public var isStarted: Bool { !readChapterIDs.isEmpty || position != nil }
+
     public var unreadNewCount: Int { newChapterIDs.filter { !readChapterIDs.contains($0) }.count }
+
+    /// Chapters in reading order not read yet.
+    public var unreadCount: Int {
+        let listed = hasGroups ? readingOrder : chapters
+        return listed.reduce(0) { $0 + (readChapterIDs.contains($1.id) ? 0 : 1) }
+    }
+
+    /// When the newest chapter came out, by the source's dates, else when one was last found.
+    public var latestChapterDate: Date? {
+        chapters.compactMap(\.publishedAt).max() ?? lastNewChapterAt ?? work?.updatedAt ?? summary.updatedAt
+    }
 
     public func isRead(_ chapterID: String) -> Bool { readChapterIDs.contains(chapterID) }
 
@@ -146,6 +216,8 @@ public struct LibraryState: Codable, Sendable, Hashable {
     public var savedSearches: [SavedSearch]?
     /// Shelves the person made. Optional for the same reason.
     public var shelves: [CustomShelf]?
+    /// Shelves and saved searches deleted, for sync. See `allDeletions`.
+    public var deletions: [String: Date]?
 
     public init(records: [String: WorkRecord] = [:]) {
         self.records = records
@@ -185,6 +257,7 @@ public struct LibraryState: Codable, Sendable, Hashable {
         guard var record = records[key.id] else { return }
         record.inLibrary = inLibrary
         if inLibrary && record.addedAt == nil { record.addedAt = now }
+        record.changedAt = now
         records[key.id] = record
     }
 
@@ -203,8 +276,16 @@ public struct LibraryState: Codable, Sendable, Hashable {
         if read {
             changed = record.readChapterIDs.insert(chapterID).inserted
             record.newChapterIDs.removeAll { $0 == chapterID }
+            record.newChapterFoundAt?[chapterID] = nil
         } else {
             changed = record.readChapterIDs.remove(chapterID) != nil
+            // A server that keeps progress had it as read when the list was last fetched.
+            // Forget that, or the next check would mark it read again before the server
+            // has heard it's unread.
+            if let index = record.chapters.firstIndex(where: { $0.id == chapterID }), record.chapters[index].read == true {
+                record.chapters[index].read = false
+                record.chapters[index].lastPage = nil
+            }
         }
         records[key.id] = record
         return changed
@@ -216,6 +297,7 @@ public struct LibraryState: Codable, Sendable, Hashable {
         for chapter in record.readingOrder {
             record.readChapterIDs.insert(chapter.id)
             record.newChapterIDs.removeAll { $0 == chapter.id }
+            record.newChapterFoundAt?[chapter.id] = nil
             if chapter.id == chapterID { break }
         }
         records[key.id] = record
@@ -241,6 +323,36 @@ extension WorkSummary {
         if s.fandoms == nil { s.fandoms = other.fandoms }
         if s.format == nil { s.format = other.format }
         return s
+    }
+}
+
+/// Covers the person picked for works, kept as image files in the app's own folder. Only
+/// the file name is saved in the library, since iOS moves the app's folder on updates.
+public enum CustomCovers {
+    public static var folder: URL {
+        let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("Covers", isDirectory: true)
+    }
+
+    public static func url(for name: String) -> URL { folder.appendingPathComponent(name) }
+
+    /// Saves image data under a new name (so caches keyed by URL see a new cover) and
+    /// returns the name.
+    public static func save(_ data: Data, ext: String = "jpg") throws -> String {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = UUID().uuidString + "." + ext
+        try data.write(to: url(for: name), options: .atomic)
+        return name
+    }
+
+    public static func remove(_ name: String?) {
+        guard let name, !name.isEmpty, !name.contains("/") else { return }
+        try? FileManager.default.removeItem(at: url(for: name))
+    }
+
+    public static func exists(_ name: String) -> Bool {
+        FileManager.default.fileExists(atPath: url(for: name).path)
     }
 }
 
