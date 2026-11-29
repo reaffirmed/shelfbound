@@ -57,13 +57,6 @@ public enum UpdateChecker {
         return nil
     }
 
-    /// Merges a fresh chapter list into a record. Chapters not seen before are recorded as
-    /// new, unless this is the first time the work's chapters were fetched. A list that
-    /// `suspiciousList` rejects leaves the record as it was.
-    ///
-    /// Only chapters after the last one already known count as new, plus at most a few
-    /// that slot in earlier (an extra like 12.5). Many unknown chapters before the last
-    /// known one mean the source is filling back in a list it cut short, not new releases.
     /// Reading progress a self-hosted server keeps ("progress" sources): chapters it has as
     /// read are read here too, and a chapter part-way through on the server becomes the
     /// place to continue when there's no place here yet. Returns whether anything changed.
@@ -74,6 +67,10 @@ public enum UpdateChecker {
         if !readThere.isSubset(of: record.readChapterIDs) {
             record.readChapterIDs.formUnion(readThere)
             record.newChapterIDs.removeAll { readThere.contains($0) }
+            if let found = record.newChapterFoundAt {
+                let kept = found.filter { !readThere.contains($0.key) }
+                record.newChapterFoundAt = kept.isEmpty ? nil : kept
+            }
             changed = true
         }
         let placeIsDone = record.position.map { record.readChapterIDs.contains($0.chapterID) } ?? true
@@ -86,6 +83,13 @@ public enum UpdateChecker {
         return changed
     }
 
+    /// Merges a fresh chapter list into a record. Chapters not seen before are recorded as
+    /// new, unless this is the first time the work's chapters were fetched. A list that
+    /// `suspiciousList` rejects leaves the record as it was.
+    ///
+    /// Only chapters after the last one already known count as new, plus at most a few
+    /// that slot in earlier (an extra like 12.5). Many unknown chapters before the last
+    /// known one mean the source is filling back in a list it cut short, not new releases.
     @discardableResult
     public static func apply(_ fetched: [Chapter], to record: inout WorkRecord, now: Date = Date()) -> [Chapter] {
         if suspiciousList(fetched, replacing: record.chapters) != nil { return [] }

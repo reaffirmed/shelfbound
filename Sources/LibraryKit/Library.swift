@@ -151,7 +151,15 @@ public struct WorkRecord: Codable, Sendable, Hashable, Identifiable {
     }
 
     /// Something left to read: a chapter in reading order that isn't read.
-    public var hasUnread: Bool { readingOrder.contains { !readChapterIDs.contains($0.id) } }
+    public var hasUnread: Bool {
+        // Reading order only leaves chapters out when groups posted the same one, so the
+        // list is sorted and thinned only then. The library asks this of every work.
+        let anyUnread = chapters.contains { !readChapterIDs.contains($0.id) }
+        guard anyUnread, hasGroups else { return anyUnread }
+        return readingOrder.contains { !readChapterIDs.contains($0.id) }
+    }
+
+    private var hasGroups: Bool { chapters.contains { $0.group != nil } }
 
     /// Opened or marked: some chapter read, or a place saved.
     public var isStarted: Bool { !readChapterIDs.isEmpty || position != nil }
@@ -159,7 +167,10 @@ public struct WorkRecord: Codable, Sendable, Hashable, Identifiable {
     public var unreadNewCount: Int { newChapterIDs.filter { !readChapterIDs.contains($0) }.count }
 
     /// Chapters in reading order not read yet.
-    public var unreadCount: Int { readingOrder.reduce(0) { $0 + (readChapterIDs.contains($1.id) ? 0 : 1) } }
+    public var unreadCount: Int {
+        let listed = hasGroups ? readingOrder : chapters
+        return listed.reduce(0) { $0 + (readChapterIDs.contains($1.id) ? 0 : 1) }
+    }
 
     /// When the newest chapter came out, by the source's dates, else when one was last found.
     public var latestChapterDate: Date? {
@@ -268,6 +279,13 @@ public struct LibraryState: Codable, Sendable, Hashable {
             record.newChapterFoundAt?[chapterID] = nil
         } else {
             changed = record.readChapterIDs.remove(chapterID) != nil
+            // A server that keeps progress had it as read when the list was last fetched.
+            // Forget that, or the next check would mark it read again before the server
+            // has heard it's unread.
+            if let index = record.chapters.firstIndex(where: { $0.id == chapterID }), record.chapters[index].read == true {
+                record.chapters[index].read = false
+                record.chapters[index].lastPage = nil
+            }
         }
         records[key.id] = record
         return changed

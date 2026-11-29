@@ -312,7 +312,10 @@ struct UpdatesView: View {
                 if downloaded {
                     Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.shelfAccent).accessibilityLabel("Downloaded")
                 }
-                Text(item.found.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.tertiary)
+                // Chapters found before finds were dated have no time to show.
+                if item.found != .distantPast {
+                    Text(item.found.formatted(date: .omitted, time: .shortened)).font(.caption2).foregroundStyle(.tertiary)
+                }
             }
         }
         .accessibilityAddTraits(selecting && selection.contains(item.id) ? .isSelected : [])

@@ -92,6 +92,15 @@ final class FilterAndPolicyTests: XCTestCase {
         XCTAssertFalse(filters.matches(a))
 
         filters = LibraryFilters()
+        filters.tracked = .exclude
+        XCTAssertFalse(filters.matches(a))
+        XCTAssertTrue(filters.matches(b))
+        filters = LibraryFilters()
+        filters.downloaded = .include
+        XCTAssertFalse(filters.matches(a))
+        XCTAssertTrue(filters.matches(a, isDownloaded: true))
+
+        filters = LibraryFilters()
         filters.trackers = ["anilist": .include]
         XCTAssertTrue(filters.matches(a))
         XCTAssertFalse(filters.matches(b))
@@ -255,6 +264,37 @@ final class SiteProgressTests: XCTestCase {
         XCTAssertEqual(r.position?.page, 7)
         // Nothing new the second time.
         XCTAssertFalse(UpdateChecker.applySiteProgress(to: &r))
+    }
+
+    func testMarkingUnreadForgetsTheServersOldMark() {
+        var one = Chapter(id: "1", title: "Chapter 1", number: 1)
+        one.read = true
+        var state = LibraryState()
+        var r = makeRecord("w", chapters: [one, Chapter(id: "2", title: "Chapter 2", number: 2)])
+        UpdateChecker.applySiteProgress(to: &r)
+        state.records[r.id] = r
+        XCTAssertTrue(state.markRead("1", in: r.key, false))
+        // A check that couldn't reach the server runs on the saved list: it stays unread.
+        state.update(r.key) { record in _ = UpdateChecker.applySiteProgress(to: &record) }
+        XCTAssertEqual(state[r.key]?.readChapterIDs, [])
+    }
+
+    func testUnreadCountsFollowGroups() {
+        // Two groups posted chapter 1: reading one copy leaves nothing unread.
+        var r = makeRecord("g", chapters: [
+            Chapter(id: "a1", title: "1", number: 1, group: "Alpha"),
+            Chapter(id: "b1", title: "1", number: 1, group: "Beta"),
+        ])
+        XCTAssertTrue(r.hasUnread)
+        XCTAssertEqual(r.unreadCount, 1)
+        r.readChapterIDs = ["a1"]
+        XCTAssertFalse(r.hasUnread)
+        XCTAssertEqual(r.unreadCount, 0)
+        // Without groups every chapter counts.
+        var plain = makeRecord("p", chapters: [Chapter(id: "1", title: "1", number: 1), Chapter(id: "2", title: "2", number: 2)])
+        plain.readChapterIDs = ["1"]
+        XCTAssertTrue(plain.hasUnread)
+        XCTAssertEqual(plain.unreadCount, 1)
     }
 
     func testServerProgressKeepsAPlaceInAnUnreadChapter() {

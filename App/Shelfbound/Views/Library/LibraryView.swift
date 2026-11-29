@@ -85,14 +85,16 @@ struct LibraryView: View {
                         .padding(.top, 4)
 
                         shelfBar
-                        if shelf.isEmpty {
+                        // Filtered once for everything below; it looks at every work.
+                        let works = shelf
+                        if works.isEmpty {
                             nothingToShow
                         } else {
                             if !selecting {
-                                continueRail
+                                continueRail(works)
                                 updatesRow
                             }
-                            sections
+                            sections(works)
                         }
                     }
                     .padding(.bottom, 24)
@@ -412,8 +414,8 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private var continueRail: some View {
-        let items = LibraryLayout.continueReading(shelf, filter: filter)
+    private func continueRail(_ works: [WorkRecord]) -> some View {
+        let items = LibraryLayout.continueReading(works, filter: filter)
         if !items.isEmpty {
             SectionHeader(title: "Continue reading")
             ScrollView(.horizontal, showsIndicators: false) {
@@ -463,9 +465,9 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private var sections: some View {
+    private func sections(_ works: [WorkRecord]) -> some View {
         let sections = LibraryLayout.sections(
-            shelf, filter: filter, grouping: model.settings.grouping, sort: currentSort,
+            works, filter: filter, grouping: model.settings.grouping, sort: currentSort,
             sourceName: { model.sourceName($0) })
         ForEach(sections) { section in
             SectionHeader(title: section.title, subtitle: section.subtitle, mark: model.settings.grouping == .fandom ? section.title : nil) {
@@ -577,7 +579,7 @@ struct LibraryView: View {
                     Button { openRandom() } label: {
                         Label("Pick something to read", systemImage: "dice")
                     }
-                    .disabled(shelf.isEmpty)
+                    .disabled(model.library.library.isEmpty)
                     Button { path.append(UpdatesRoute()) } label: {
                         Label("New chapters", systemImage: "bell")
                     }

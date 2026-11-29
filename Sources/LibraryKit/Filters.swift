@@ -61,13 +61,15 @@ public struct LibraryFilters: Codable, Sendable, Hashable {
 
     /// Whether a work passes. `isDownloaded` says whether it has a chapter on the device.
     public func matches(_ record: WorkRecord, isDownloaded: Bool = false) -> Bool {
-        guard unread.allows(record.hasUnread),
-              started.allows(record.isStarted),
-              completed.allows(UpdatePolicy.isCompleted(record)),
-              downloaded.allows(isDownloaded),
-              tracked.allows(!(record.trackers ?? [:]).isEmpty)
-        else { return false }
-        if !Self.passes(record.key.sourceID, sources) { return false }
+        // Each is worked out only when its filter is set: this runs for every work in the
+        // library each time the library draws.
+        if unread != .any, !unread.allows(record.hasUnread) { return false }
+        if started != .any, !started.allows(record.isStarted) { return false }
+        if completed != .any, !completed.allows(UpdatePolicy.isCompleted(record)) { return false }
+        if downloaded != .any, !downloaded.allows(isDownloaded) { return false }
+        if tracked != .any, !tracked.allows(record.isTracked) { return false }
+        if !sources.isEmpty, !Self.passes(record.key.sourceID, sources) { return false }
+        guard !trackers.isEmpty else { return true }
         let linked = Set((record.trackers ?? [:]).keys)
         let includedTrackers = trackers.filter { $0.value == .include }.map(\.key)
         if !includedTrackers.isEmpty, !includedTrackers.contains(where: linked.contains) { return false }
