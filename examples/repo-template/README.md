@@ -101,8 +101,9 @@ work.
 ```
 
 `type` is `url`, `text` or `secret`; one `url` field is required. `imageHeaders` and `imageQuery`
-are added to covers and pages from the server when the app loads them (`{fieldID}` stands for the
-person's value), so a cover link doesn't have to carry a key.
+are added to covers and pages from the server when the app loads or downloads them (`{fieldID}`
+stands for the person's value). Leave the key out of the cover and page links a source returns:
+links are saved with the library and the download queue, and a key in one would be saved too.
 
 Server sources may add:
 

@@ -40,8 +40,8 @@ final class ImageLoader: @unchecked Sendable {
     /// Hosts whose pages load only from the browser (see `BrowserFetcher`).
     private var browserHosts: Set<String> = []
     private var hostSlots: [String: Int] = [:]
-    /// Headers and query items sent with every image from a host, such as a self-hosted
-    /// server's key.
+    /// Headers and query items sent with every image from a server ("host:port"), such as
+    /// a self-hosted server's key.
     private var hostHeaders: [String: [String: String]] = [:]
     private var hostQuery: [String: [String: String]] = [:]
     /// Requests waiting for a free slot on a host. Pages on screen go before prefetches,
@@ -93,19 +93,30 @@ final class ImageLoader: @unchecked Sendable {
         session = URLSession(configuration: config)
     }
 
-    /// Sends `headers` with every image from `host` (nil stops). For self-hosted servers,
-    /// whose covers need the person's key; only that exact host gets them.
-    func setHeaders(_ headers: [String: String]?, query: [String: String]? = nil, forHost host: String) {
-        let host = host.lowercased()
+    /// Sends `headers` and `query` with every image from the server at `address` (nil
+    /// stops). For self-hosted servers, whose covers and pages need the person's key. Only
+    /// that host and port get them, so another service on the same machine never sees the key.
+    func setHeaders(_ headers: [String: String]?, query: [String: String]? = nil, forServer address: URL) {
+        guard let origin = Self.origin(of: address) else { return }
         lock.withLock {
-            hostHeaders[host] = (headers?.isEmpty ?? true) ? nil : headers
-            hostQuery[host] = (query?.isEmpty ?? true) ? nil : query
+            hostHeaders[origin] = (headers?.isEmpty ?? true) ? nil : headers
+            hostQuery[origin] = (query?.isEmpty ?? true) ? nil : query
         }
     }
 
-    private func addHostHeaders(to request: inout URLRequest) {
-        guard let url = request.url, let host = url.host?.lowercased() else { return }
-        let (headers, query) = lock.withLock { (hostHeaders[host], hostQuery[host]) }
+    /// "host:port", with the scheme's usual port when the address names none.
+    private static func origin(of url: URL) -> String? {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        let port = url.port ?? (url.scheme?.lowercased() == "http" ? 80 : 443)
+        return "\(host):\(port)"
+    }
+
+    /// Adds what was set for the request's server. Used for every image the app fetches
+    /// and for page downloads, so the key is never part of a saved link.
+    func addHostHeaders(to request: inout URLRequest) {
+        guard let url = request.url, let origin = Self.origin(of: url) else { return }
+        let (headers, query) = lock.withLock { (hostHeaders[origin], hostQuery[origin]) }
+        guard headers != nil || query != nil else { return }
         for (field, value) in headers ?? [:] where request.value(forHTTPHeaderField: field) == nil {
             request.setValue(value, forHTTPHeaderField: field)
         }

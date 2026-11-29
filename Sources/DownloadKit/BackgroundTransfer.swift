@@ -10,6 +10,9 @@ public final class BackgroundTransfer: NSObject, FileTransfer, URLSessionDownloa
     public static let anyNetworkIdentifier = "app.shelfbound.downloads.any"
 
     private let staging: URL
+    /// Adds what a page's host needs at the moment it's fetched, such as a self-hosted
+    /// server's key, so page links saved in the queue never carry it.
+    private let prepare: @Sendable (inout URLRequest) -> Void
     private let lock = NSLock()
     private var handler: (@Sendable (TransferEvent) -> Void)?
     private var pendingEvents: [TransferEvent] = []
@@ -17,8 +20,9 @@ public final class BackgroundTransfer: NSObject, FileTransfer, URLSessionDownloa
     private var wifiSession: URLSession!
     private var anySession: URLSession!
 
-    public init(staging: URL) {
+    public init(staging: URL, prepare: @escaping @Sendable (inout URLRequest) -> Void = { _ in }) {
         self.staging = staging
+        self.prepare = prepare
         super.init()
         try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         wifiSession = makeSession(Self.wifiIdentifier, cellular: false)
@@ -59,6 +63,7 @@ public final class BackgroundTransfer: NSObject, FileTransfer, URLSessionDownloa
         } else {
             var urlRequest = URLRequest(url: request.url)
             for (key, value) in request.headers { urlRequest.setValue(value, forHTTPHeaderField: key) }
+            prepare(&urlRequest)
             urlRequest.includeStoredCookies(from: session.configuration.httpCookieStorage ?? .shared)
             if let browserAgent = ClearanceStore.shared.userAgent(for: request.url) {
                 // The host was verified in the browser; its clearance cookie needs the same identity.

@@ -106,6 +106,8 @@ final class AppModel {
     @ObservationIgnored private var incognitoPositions: [WorkKey: ReadingPosition] = [:]
     /// The page last sent to a server that keeps reading progress, per chapter.
     @ObservationIgnored private var pushedPages: [String: Int] = [:]
+    /// Whether each server secret is saved, by "source/field". See `hasSecret`.
+    @ObservationIgnored private var knownSecrets: [String: Bool] = [:]
     @ObservationIgnored private var readingLogSave: Task<Void, Never>?
     /// When the app last went to the background, for the app lock's delay.
     @ObservationIgnored var backgroundedAt: Date?
@@ -156,7 +158,10 @@ final class AppModel {
         localFiles = try? LocalFiles.default()
         let layout = (try? DownloadLayout.default())
             ?? DownloadLayout(root: FileManager.default.temporaryDirectory.appendingPathComponent("Downloads"))
-        let transfer = BackgroundTransfer(staging: layout.staging)
+        // Page downloads from a self-hosted server get its key the way the readers' images do.
+        let transfer = BackgroundTransfer(staging: layout.staging, prepare: { request in
+            ImageLoader.shared.addHostHeaders(to: &request)
+        })
         let monitor = NetworkMonitor()
         let box = ResolverBox()
         let loadedSettings = Self.load(AppSettings.self, Keys.settings, from: .standard) ?? AppSettings()
@@ -338,6 +343,9 @@ final class AppModel {
         runtimes[id]?.close()
         runtimes[id] = nil
         forgetListings(of: id)
+        // A server source's key stops going out with images. Its address and key stay
+        // saved, as sign-ins do, so installing it again picks up where it was.
+        if let address = serverAddress(for: id) { ImageLoader.shared.setHeaders(nil, forServer: address) }
         try? store?.remove(id)
         installed = store?.installed() ?? []
         settings.pinnedSources.removeAll { $0 == id }
@@ -425,7 +433,12 @@ final class AppModel {
     }
 
     func hasSecret(_ fieldID: String, for sourceID: String) -> Bool {
-        SecretStore.load(fieldID, for: sourceID)?.isEmpty == false
+        // Remembered, since source rows ask on every draw and the Keychain is slow to answer.
+        let id = sourceID + "/" + fieldID
+        if let known = knownSecrets[id] { return known }
+        let has = SecretStore.load(fieldID, for: sourceID)?.isEmpty == false
+        knownSecrets[id] = has
+        return has
     }
 
     /// Whether every required field of a server source is filled in.
@@ -439,10 +452,13 @@ final class AppModel {
 
     /// Saves a server source's fields and starts it again. `secrets` left empty keep the saved one.
     func saveServer(_ sourceID: String, values: [String: String], secrets: [String: String]) {
+        // The key stops going to the old address when the address changes.
+        if let old = serverAddress(for: sourceID) { ImageLoader.shared.setHeaders(nil, forServer: old) }
         var stored = serverValues[sourceID] ?? [:]
         for (id, value) in values { stored[id] = value.trimmingCharacters(in: .whitespacesAndNewlines) }
         serverValues[sourceID] = stored
         for (id, secret) in secrets where !secret.isEmpty { SecretStore.save(secret, id, for: sourceID) }
+        knownSecrets = knownSecrets.filter { !$0.key.hasPrefix(sourceID + "/") }
         save(serverValues, as: Keys.servers)
         restartRuntime(sourceID)
         registerImageHeaders(for: sourceID)
@@ -450,23 +466,25 @@ final class AppModel {
 
     /// Lets covers and pages from a server source's own address carry its key.
     private func registerImageHeaders(for sourceID: String) {
-        guard let host = serverHost(for: sourceID), let server = manifest(for: sourceID)?.server else { return }
+        guard let address = serverAddress(for: sourceID), let server = manifest(for: sourceID)?.server else { return }
         let values = runtimeSettings(for: sourceID)
-        ImageLoader.shared.setHeaders(server.filledImageHeaders(values), query: server.filledImageQuery(values), forHost: host)
+        ImageLoader.shared.setHeaders(server.filledImageHeaders(values), query: server.filledImageQuery(values), forServer: address)
     }
 
-    private func serverHost(for sourceID: String) -> String? {
+    /// The server's address as a link, from what the person typed.
+    private func serverAddress(for sourceID: String) -> URL? {
         guard let field = manifest(for: sourceID)?.server?.addressField,
-              let address = serverValues[sourceID]?[field.id] else { return nil }
-        return ServerConfig.host(of: address)
+              let typed = serverValues[sourceID]?[field.id], ServerConfig.host(of: typed) != nil else { return nil }
+        return URL(string: ServerConfig.normalized(typed))
     }
 
     func forgetServer(_ sourceID: String) {
-        if let host = serverHost(for: sourceID) { ImageLoader.shared.setHeaders(nil, forHost: host) }
+        if let address = serverAddress(for: sourceID) { ImageLoader.shared.setHeaders(nil, forServer: address) }
         serverValues[sourceID] = nil
         if let server = manifest(for: sourceID)?.server {
             for field in server.fields where field.type == .secret { SecretStore.delete(field.id, for: sourceID) }
         }
+        knownSecrets = knownSecrets.filter { !$0.key.hasPrefix(sourceID + "/") }
         save(serverValues, as: Keys.servers)
         restartRuntime(sourceID)
     }
