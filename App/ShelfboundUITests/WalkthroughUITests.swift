@@ -43,7 +43,7 @@ final class WalkthroughUITests: XCTestCase {
         }
 
         step("Add repository: check") {
-            tapFirst([app.navigationBars["Discover"].buttons["Add repository"], app.buttons["Add Repository…"]])
+            tapFirst([app.buttons["Add Repository…"]])
             let field = app.textFields.firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 10), "No URL field")
             field.tap()

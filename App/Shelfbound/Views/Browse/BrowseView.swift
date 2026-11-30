@@ -46,6 +46,17 @@ struct BrowseView: View {
                         sources
                     }
                 case .discover:
+                    if discoverSources.count > 1 {
+                        // The tabs scroll with the list, so the large Discover title above
+                        // them shows and collapses as usual.
+                        Section {
+                            DiscoverSourceBar(sources: discoverSources, selection: $discoverSourceID)
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
+                        .listSectionSpacing(0)
+                    }
                     if let picked = pickedDiscoverSource {
                         // One source: every list it has, under the tab that names it.
                         let items = discover.filter { $0.source.id == picked.id }
@@ -71,11 +82,6 @@ struct BrowseView: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if mode == .discover, discoverSources.count > 1 {
-                    DiscoverSourceBar(sources: discoverSources, selection: $discoverSourceID)
-                }
-            }
             .navigationTitle(mode == .search ? "Search" : "Discover")
             .listSectionSpacing(mode == .search ? .compact : .default)
             .contentMargins(.top, mode == .search ? 4 : nil, for: .scrollContent)
@@ -90,14 +96,6 @@ struct BrowseView: View {
             }
             .onChange(of: model.verifiedCount) { _, _ in
                 if results.contains(where: { $0.verify != nil }) { Task { await searchAll() } }
-            }
-            .toolbar {
-                if mode == .discover {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { addingRepo = true } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("Add repository")
-                    }
-                }
             }
             .sheet(isPresented: $addingRepo) { NavigationStack { AddRepoView() } }
             .refreshable {
@@ -627,8 +625,9 @@ struct SavedSearchRoute: Hashable {
     let newCount: Int
 }
 
-/// Discover's row of tabs: All, then one per source. It scrolls sideways when there are
-/// more sources than fit, and keeps the picked tab in view.
+/// Discover's row of tabs: All, then one per source, as the list's first row under the
+/// title. It scrolls sideways when there are more sources than fit, and keeps the picked
+/// tab in view.
 struct DiscoverSourceBar: View {
     let sources: [InstalledSource]
     @Binding var selection: String
@@ -643,14 +642,13 @@ struct DiscoverSourceBar: View {
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.vertical, 8)
+                .padding(.vertical, 4)
             }
             .onAppear { proxy.scrollTo(current, anchor: .center) }
             .onChange(of: selection) { _, _ in
                 withAnimation { proxy.scrollTo(current, anchor: .center) }
             }
         }
-        .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sources")
     }
